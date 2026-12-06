@@ -1,4 +1,4 @@
-import bcrypt from 'bcrypt';
+import { hashPassword } from '../lib/password.js';
 import prisma from '../services/prisma.service.js';
 import emailService from '../services/email.service.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -138,7 +138,7 @@ const usuariosController = {
       }
 
       // Hash da senha
-      const senhaHash = await bcrypt.hash(senha, 10);
+      const senhaHash = await hashPassword(senha);
 
       // Criar usuário vinculado à conta principal (B2B gratuito: sem verificação de email)
       const usuario = await prisma.user.create({
@@ -325,7 +325,7 @@ const usuariosController = {
       }
 
       // Hash da nova senha
-      const senhaHash = await bcrypt.hash(novaSenha, 10);
+      const senhaHash = await hashPassword(novaSenha);
 
       // Atualizar senha
       await prisma.user.update({

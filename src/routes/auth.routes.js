@@ -1,6 +1,6 @@
 import express from 'express';
 import * as authController from '../controllers/auth.controller.js';
-import verificaToken from '../middlewares/verificaToken.js';
+import verificaToken, { verificaSessao } from '../middlewares/verificaToken.js';
 
 const router = express.Router();
 
@@ -10,6 +10,11 @@ router.post('/logout', authController.logout);
 router.post('/forgot-password', authController.forgotPassword);
 router.post('/reset-password', authController.resetPassword);
 router.get('/status', authController.checkStatus);
+
+// Sessão (padrão DVON): identidade atual e troca de senha. Usam verificaSessao
+// (só valida a sessão), para funcionarem mesmo com senha pendente de troca.
+router.get('/me', verificaSessao, authController.me);
+router.post('/change-password', verificaSessao, authController.changePassword);
 
 // 🧪 Rota de teste de autenticação
 router.get('/test', verificaToken, (req, res) => {

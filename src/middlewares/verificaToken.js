@@ -1,9 +1,15 @@
 import jwt from 'jsonwebtoken';
 import prisma from '../services/prisma.service.js';
+import { getSessionToken } from '../lib/session.js';
 
+// Factory que permite gerar um verificador que NÃO bloqueia contas com
+// assinatura expirada/bloqueada. Usado nas rotas de assinatura/renovação, para
+// que a tela de renovação continue acessível. O comportamento padrão
+// (bloquearInadimplente = true) permanece idêntico ao anterior.
+const criarVerificaToken = ({ bloquearInadimplente = true, exigirTrocaSenha = true } = {}) => {
 const verificaToken = async (req, res, next) => {
-  // Busca o token nos cookies ou no header Authorization
-  const token = req.cookies.token || req.headers.authorization?.replace('Bearer ', '');
+  // Busca o token no cookie HttpOnly (padrão DVON) ou no header Authorization
+  const token = getSessionToken(req);
 
   if (!token) {
     console.log('❌ Token ausente');
@@ -90,7 +96,8 @@ const verificaToken = async (req, res, next) => {
         tipo: true,
         assinatura: true,
         statusPagamento: true,
-        planoExpiraEm: true
+        planoExpiraEm: true,
+        mustChangePassword: true
       }
     });
 
@@ -142,14 +149,14 @@ const verificaToken = async (req, res, next) => {
         req.usuarioId = funcionario.usuarioId; // ID do usuário principal
       } else {
         // Token de usuário principal - verificar status da assinatura
-        if (usuario.assinatura === 'bloqueado' || usuario.statusPagamento === 'BLOQUEADO') {
+        if (bloquearInadimplente && (usuario.assinatura === 'bloqueado' || usuario.statusPagamento === 'BLOQUEADO')) {
           return res.status(403).json({ 
             message: 'Conta bloqueada permanentemente. Entre em contato com o suporte.',
             blocked: true 
           });
         }
 
-        if (usuario.assinatura === 'inativa' || usuario.statusPagamento === 'INATIVO') {
+        if (bloquearInadimplente && (usuario.assinatura === 'inativa' || usuario.statusPagamento === 'INATIVO')) {
           return res.status(403).json({ 
             message: 'Entre em contato com suporte, sua assinatura expirou.',
             expired: true 
@@ -163,89 +170,69 @@ const verificaToken = async (req, res, next) => {
           tipo: usuario.tipo,
           assinatura: usuario.assinatura,
           statusPagamento: usuario.statusPagamento,
-          planoExpiraEm: usuario.planoExpiraEm
+          planoExpiraEm: usuario.planoExpiraEm,
+          mustChangePassword: usuario.mustChangePassword
         };
         req.usuarioId = usuario.id;
+
+        // Gate global de troca de senha (padrão DVON): bloqueia o restante da
+        // API até o usuário redefinir a senha. As rotas de sessão (/me e
+        // change-password) usam `verificaSessao`, que ignora este gate.
+        if (exigirTrocaSenha && usuario.mustChangePassword) {
+          return res.status(403).json({
+            code: 'password_change_required',
+            message: 'É necessário redefinir sua senha antes de continuar.'
+          });
+        }
       }
     } else {
-      // Se não encontrou na tabela User, tentar na tabela Colaborador
-      const colaborador = await prisma.colaborador.findUnique({
-        where: { id: usuarioId },
+      // Se não encontrou na tabela User, verificar se é um funcionário.
+      // O token de funcionário carrega o usuarioId da empresa principal.
+      const funcionario = await prisma.funcionario.findFirst({
+        where: {
+          usuarioId: usuarioId, // ID do usuário principal
+          ativo: true
+        },
         select: {
           id: true,
           nome: true,
           email: true,
           ativo: true,
-          telefone: true,
-          dataAdmissao: true
+          permissoes: true,
+          usuarioId: true,
+          usuario: {
+            select: {
+              id: true,
+              nome: true,
+              assinatura: true,
+              planoExpiraEm: true
+            }
+          }
         }
       });
 
-      if (colaborador) {
-        if (!colaborador.ativo) {
-          return res.status(403).json({ message: 'Colaborador inativo' });
-        }
-
-        // Definir dados do colaborador
-        req.user = {
-          ...colaborador,
-          tipo: 'COLABORADOR'
-        };
-        req.colaborador = req.user;
-        req.colaboradorId = colaborador.id;
-        req.usuarioId = colaborador.id; // Para compatibilidade
-      } else {
-        // Se não encontrou nem User nem Colaborador, verificar se é um funcionário
-        // Para funcionários, o token contém o usuarioId da empresa, não o ID do funcionário
-        // Precisamos buscar o funcionário pelo email que foi usado no login
-        
-        // Buscar funcionário que pertence a este usuário principal
-        const funcionario = await prisma.funcionario.findFirst({
-          where: {
-            usuarioId: usuarioId, // ID do usuário principal
-            ativo: true
-          },
-          select: {
-            id: true,
-            nome: true,
-            email: true,
-            ativo: true,
-            permissoes: true,
-            usuarioId: true,
-            usuario: {
-              select: {
-                id: true,
-                nome: true,
-                assinatura: true,
-                planoExpiraEm: true
-              }
-            }
-          }
-        });
-
-        if (!funcionario) {
-          return res.status(401).json({ message: 'Usuário não encontrado' });
-        }
-
-        if (!funcionario.ativo) {
-          return res.status(403).json({ message: 'Funcionário inativo' });
-        }
-
-        // Definir dados do funcionário
-        req.user = {
-          id: funcionario.id,
-          nome: funcionario.nome,
-          email: funcionario.email,
-          tipo: 'FUNCIONARIO',
-          assinatura: funcionario.usuario.assinatura,
-          planoExpiraEm: funcionario.usuario.planoExpiraEm,
-          usuarioPrincipalId: funcionario.usuarioId,
-          permissoes: funcionario.permissoes || []
-        };
-        req.funcionario = req.user;
-        req.funcionarioId = funcionario.id;
-        req.usuarioId = funcionario.usuarioId; // ID do usuário principal
+      if (!funcionario) {
+        return res.status(401).json({ message: 'Usuário não encontrado' });
       }
+
+      if (!funcionario.ativo) {
+        return res.status(403).json({ message: 'Funcionário inativo' });
+      }
+
+      // Definir dados do funcionário
+      req.user = {
+        id: funcionario.id,
+        nome: funcionario.nome,
+        email: funcionario.email,
+        tipo: 'FUNCIONARIO',
+        assinatura: funcionario.usuario.assinatura,
+        planoExpiraEm: funcionario.usuario.planoExpiraEm,
+        usuarioPrincipalId: funcionario.usuarioId,
+        permissoes: funcionario.permissoes || []
+      };
+      req.funcionario = req.user;
+      req.funcionarioId = funcionario.id;
+      req.usuarioId = funcionario.usuarioId; // ID do usuário principal
     }
     
     next();
@@ -253,6 +240,16 @@ const verificaToken = async (req, res, next) => {
     console.log('❌ Token inválido:', error.message);
     return res.status(401).json({ message: 'Token inválido ou expirado' });
   }
+  };
+
+  return verificaToken;
 };
 
+const verificaToken = criarVerificaToken();
+// Variante que autentica mas NÃO bloqueia contas expiradas/bloqueadas.
+export const verificaTokenFlexivel = criarVerificaToken({ bloquearInadimplente: false });
+// Variante mínima (padrão "requireSession" do DVON): apenas valida a sessão,
+// sem bloquear inadimplência nem exigir troca de senha. Usada por /me e
+// change-password, para que o usuário consiga se recuperar.
+export const verificaSessao = criarVerificaToken({ bloquearInadimplente: false, exigirTrocaSenha: false });
 export default verificaToken;

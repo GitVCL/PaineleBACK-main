@@ -1,5 +1,5 @@
 import prisma from '../services/prisma.service.js';
-import bcrypt from 'bcrypt';
+import { hashPassword } from '../lib/password.js';
 import auditService from '../services/audit.service.js';
 
 const funcionariosController = {
@@ -125,7 +125,7 @@ const funcionariosController = {
       }
   
       // Hash da senha
-      const senhaHash = await bcrypt.hash(senha, 10);
+      const senhaHash = await hashPassword(senha);
   
       // Log das permissões antes de salvar
       console.log('Permissões que serão salvas:', permissoes);

@@ -7,8 +7,7 @@
     "dev": "nodemon server.js",
     "start": "prisma db push --accept-data-loss --schema=src/prisma/schema.prisma && node server.js",
     "prisma": "prisma",
-    "migrate": "npx prisma migrate dev --schema=src/prisma/schema.prisma",
-    "verificar-assinaturas": "node src/scripts/executar-verificacao.js"
+    "migrate": "npx prisma migrate dev --schema=src/prisma/schema.prisma"
   },
   "prisma": {
     "schema": "src/prisma/schema.prisma"
@@ -31,7 +30,6 @@
     "prisma": "^6.13.0",
     "resend": "^6.7.0",
     "sonner": "^2.0.7",
-    "stripe": "^18.5.0",
     "uuid": "^11.1.0"
   },
   "devDependencies": {

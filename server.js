@@ -24,6 +24,10 @@ import usuariosRoutes from './src/routes/usuarios.routes.js';
 import codigoBarrasRoutes from './src/routes/codigoBarras.routes.js';
 import notificacoesFuncionarioRoutes from './src/routes/notificacoesFuncionario.routes.js';
 import consoleRoutes from './src/routes/console.routes.js';
+import assinaturaRoutes from './src/routes/assinatura.routes.js';
+import webhooksRoutes from './src/routes/webhooks.routes.js';
+import colaboradorRoutes from './src/routes/colaborador.routes.js';
+import saqueRoutes from './src/routes/saque.routes.js';
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -34,6 +38,10 @@ app.use(cors(corsOptions));
 
 // Middleware extra para lidar com requisições OPTIONS (preflight)
 app.options('*', cors(corsOptions));
+
+// Webhooks dos gateways (Stripe/Woovi) PRECISAM do body cru (Buffer) para validar a
+// assinatura HMAC. Portanto devem ser montados ANTES do express.json() global.
+app.use('/api/webhooks', webhooksRoutes);
 
 app.use(express.json());
 app.use(cookieParser());
@@ -90,6 +98,9 @@ app.use('/api/usuarios', usuariosRoutes);
 app.use('/api/codigos-barras', codigoBarrasRoutes);
 app.use('/api/notificacoes-funcionario', notificacoesFuncionarioRoutes);
 app.use('/api/console', consoleRoutes);
+app.use('/api/assinaturas', assinaturaRoutes);
+app.use('/api/colaborador', colaboradorRoutes);
+app.use('/api/saque', saqueRoutes);
 
 
 

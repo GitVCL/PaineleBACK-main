@@ -29,6 +29,9 @@ model User {
   verificationCode    String?
   telefone            String?
   tipo                String          @default("PRINCIPAL")
+  // Gate de troca de senha (padrão DVON): quando true, o usuário só consegue
+  // acessar /me e change-password até redefinir a senha.
+  mustChangePassword  Boolean         @default(false)
   
   dataInicioTeste     DateTime        @default(now())
   diasTestRestantes   Int             @default(0)
@@ -45,6 +48,16 @@ model User {
   funcionarios        User[]          @relation("PrincipalFuncionarios")
   vendas              Venda[]         @relation("VendasDoUsuario")
   movimentacoesConsole MovimentacaoConsole[] @relation("MovimentacoesDoUsuario")
+  assinaturas         Assinatura[]    @relation("AssinaturasDoUsuario")
+  pagamentos          Pagamento[]     @relation("PagamentosDoUsuario")
+
+  // Revenda (colaborador): o próprio usuário é o colaborador (tipo =
+  // "COLABORADOR") e seus clientes são outros usuários apontando para ele
+  // via colaboradorId. Autorelação, no mesmo padrão de principalId.
+  colaboradorId       String?
+  colaborador         User?               @relation("ColaboradorClientes", fields: [colaboradorId], references: [id])
+  clientesIndicados   User[]              @relation("ColaboradorClientes")
+  saquesColaborador   SaqueColaborador[]  @relation("SaquesDoColaborador")
 }
 
 model Produto {
@@ -172,4 +185,100 @@ model MovimentacaoConsole {
 
   @@index([usuarioId, criadoEm])
   @@map("movimentacoes_console")
+}
+
+// ==================== Assinatura / Planos ====================
+
+enum PlanoTipo {
+  GRATUITO
+  BASICO
+  PRO
+  PREMIUM
+  ENTERPRISE
+}
+
+enum StatusAssinatura {
+  ATIVA
+  CANCELADA
+  SUSPENSA
+  EXPIRADA
+}
+
+enum StatusPagamento {
+  PENDENTE
+  APROVADO
+  REJEITADO
+  CANCELADO
+  REEMBOLSADO
+}
+
+// Espelho local da assinatura. A verdade financeira vive nos gateways
+// (stripe-gateway / woovi-gateway); aqui guardamos apenas o estado que o
+// backend usa para liberar/limitar funcionalidades por plano.
+model Assinatura {
+  id           String           @id @default(uuid())
+  usuarioId    String
+  plano        PlanoTipo        @default(GRATUITO)
+  status       StatusAssinatura @default(ATIVA)
+  dataInicio   DateTime         @default(now())
+  dataFim      DateTime?
+  precoMensal  Float?
+  provider     String?
+  providerRef  String?
+  criadoEm     DateTime         @default(now())
+  atualizadoEm DateTime         @updatedAt
+
+  usuario    User        @relation("AssinaturasDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
+  pagamentos Pagamento[] @relation("PagamentosDaAssinatura")
+
+  @@index([usuarioId])
+  @@map("Assinatura")
+}
+
+model Pagamento {
+  id              String          @id @default(uuid())
+  usuarioId       String
+  assinaturaId    String?
+  status          StatusPagamento @default(PENDENTE)
+  valor           Float
+  moeda           String          @default("BRL")
+  metodoPagamento String?
+  dataVencimento  DateTime?
+  dataPagamento   DateTime?
+  criadoEm        DateTime        @default(now())
+  atualizadoEm    DateTime        @updatedAt
+
+  usuario    User        @relation("PagamentosDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
+  assinatura Assinatura? @relation("PagamentosDaAssinatura", fields: [assinaturaId], references: [id], onDelete: SetNull)
+
+  @@index([usuarioId])
+  @@map("Pagamento")
+}
+
+enum StatusSaque {
+  PENDENTE
+  PROCESSANDO
+  APROVADO
+  REJEITADO
+  CONCLUIDO
+}
+
+// Solicitação de saque de comissão do colaborador (revenda). O colaborador é
+// um User com tipo = "COLABORADOR"; aqui ficam apenas os pedidos de saque que
+// ele envia para receber as comissões acumuladas sobre os clientes indicados.
+model SaqueColaborador {
+  id                String      @id @default(uuid())
+  colaboradorId     String
+  valor             Float
+  chavePix          String?
+  observacoes       String?
+  status            StatusSaque @default(PENDENTE)
+  dataProcessamento DateTime?
+  criadoEm          DateTime    @default(now())
+  atualizadoEm      DateTime    @updatedAt
+
+  colaborador User @relation("SaquesDoColaborador", fields: [colaboradorId], references: [id], onDelete: Cascade)
+
+  @@index([colaboradorId, criadoEm])
+  @@map("SaqueColaborador")
 }

@@ -1,209 +1,160 @@
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+// src/services/saque.service.js
+//
+// Saldo e pedidos de saque do colaborador (revenda).
+//
+// O saldo disponível é a comissão mensal recorrente gerada pelos clientes
+// ativos MENOS o total já solicitado em saques (pendentes ou já processados).
+// A comissão por cliente é calculada em colaborador.service.js.
+
+import prisma from './prisma.service.js';
+import {
+  listarClientesComAssinatura,
+  calcularComissaoAssinatura
+} from './colaborador.service.js';
+
+// Valor mínimo para solicitar um saque.
+const VALOR_MINIMO_SAQUE = 40.0;
+
+// Status que representam saque já solicitado (consonem saldo).
+const STATUS_SAQUE_COMPROMETIDO = ['PENDENTE', 'PROCESSANDO', 'APROVADO', 'CONCLUIDO'];
+
+const formatarReal = (valor) =>
+  Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 class SaqueService {
-  // Valor mínimo para saque
-  static VALOR_MINIMO_SAQUE = 40.0;
+  // Comissão mensal recorrente gerada pelos clientes ativos do colaborador.
+  async calcularComissaoMensal(colaboradorId) {
+    const clientes = await listarClientesComAssinatura(colaboradorId);
+    return clientes.reduce(
+      (total, cliente) => total + calcularComissaoAssinatura(cliente.assinaturas[0]),
+      0
+    );
+  }
 
-  /**
-   * Calcular saldo do colaborador baseado nas assinaturas ativas
-   */
+  // Total já comprometido em saques (pendentes + processados).
+  async totalSaquesComprometidos(colaboradorId) {
+    const agregado = await prisma.saqueColaborador.aggregate({
+      where: { colaboradorId, status: { in: STATUS_SAQUE_COMPROMETIDO } },
+      _sum: { valor: true }
+    });
+    return agregado._sum.valor || 0;
+  }
+
+  // Saldo disponível para saque (nunca negativo).
   async calcularSaldoColaborador(colaboradorId) {
-    try {
-      // Buscar clientes do colaborador com assinaturas ativas
-      const clientesComAssinaturas = await prisma.user.findMany({
-        where: { colaboradorId },
-        include: {
-          assinaturas: { where: { status: 'ATIVA' } }
-        }
-      });
-
-      let saldoTotal = 0;
-
-      // Calcular comissões fixas por assinatura ativa
-      clientesComAssinaturas.forEach(cliente => {
-        cliente.assinaturas.forEach(assinatura => {
-          let valorPlano = 0;
-          switch (assinatura.plano) {
-            case 'BASICO':
-              valorPlano = 89.99;
-              break;
-            case 'PREMIUM':
-              valorPlano = 149.99;
-              break;
-            case 'ENTERPRISE':
-              valorPlano = 299.99;
-              break;
-            default:
-              valorPlano = 0;
-          }
-          saldoTotal += valorPlano * 0.5; // 50% de comissão
-        });
-      });
-
-      // Subtrair saques já realizados
-      const saquesRealizados = await prisma.saqueColaborador.aggregate({
-        where: {
-          colaboradorId,
-          status: { in: ['APROVADO', 'PROCESSANDO', 'CONCLUIDO', 'PENDENTE'] }
-        },
-        _sum: { valor: true }
-      });
-
-      const totalSaques = saquesRealizados._sum.valor || 0;
-      const saldoDisponivel = saldoTotal - totalSaques;
-
-      return Math.max(0, saldoDisponivel); // Nunca negativo
-    } catch (error) {
-      console.error('Erro ao calcular saldo do colaborador:', error);
-      throw new Error('Erro ao calcular saldo do colaborador');
-    }
+    const [comissaoMensal, totalSaques] = await Promise.all([
+      this.calcularComissaoMensal(colaboradorId),
+      this.totalSaquesComprometidos(colaboradorId)
+    ]);
+    return Math.max(0, comissaoMensal - totalSaques);
   }
 
-  /**
-   * Criar solicitação de saque
-   */
-  async criarSolicitacaoSaque(colaboradorId, valor, chavePix, observacoes = null) {
-    try {
-      if (valor < SaqueService.VALOR_MINIMO_SAQUE) {
-        throw new Error(`Valor mínimo para saque é R$ ${SaqueService.VALOR_MINIMO_SAQUE.toFixed(2)}`);
-      }
-
-      const saldoDisponivel = await this.calcularSaldoColaborador(colaboradorId);
-
-      if (saldoDisponivel < valor) {
-        throw new Error('Saldo insuficiente para realizar o saque');
-      }
-
-      const saque = await prisma.saqueColaborador.create({
-        data: { colaboradorId, valor, chavePix, observacoes, status: 'PENDENTE' }
-      });
-
-      return { sucesso: true, saque, mensagem: 'Solicitação de saque criada com sucesso' };
-    } catch (error) {
-      console.error('Erro ao criar solicitação de saque:', error);
-      throw new Error(error.message || 'Erro ao criar solicitação de saque');
-    }
-  }
-
-  /**
-   * Listar saques do colaborador
-   */
-  async listarSaquesColaborador(colaboradorId, limite = 20, offset = 0) {
-    try {
-      const saques = await prisma.saqueColaborador.findMany({
-        where: { colaboradorId },
-        orderBy: { criadoEm: 'desc' },
-        take: limite,
-        skip: offset
-      });
-
-      const total = await prisma.saqueColaborador.count({ where: { colaboradorId } });
-
-      return { saques, total, limite, offset };
-    } catch (error) {
-      console.error('Erro ao listar saques do colaborador:', error);
-      throw new Error('Erro ao listar saques');
-    }
-  }
-
-  /**
-   * Obter resumo de saques
-   */
+  // Resumo dos saques: já recebido, pendente e quantidade.
   async obterResumoSaques(colaboradorId) {
-    try {
-      const totalSacado = await prisma.saqueColaborador.aggregate({
+    const [sacado, pendente, quantidade] = await Promise.all([
+      prisma.saqueColaborador.aggregate({
         where: { colaboradorId, status: { in: ['APROVADO', 'CONCLUIDO'] } },
         _sum: { valor: true }
-      });
-
-      const totalPendente = await prisma.saqueColaborador.aggregate({
+      }),
+      prisma.saqueColaborador.aggregate({
         where: { colaboradorId, status: { in: ['PENDENTE', 'PROCESSANDO'] } },
         _sum: { valor: true }
-      });
+      }),
+      prisma.saqueColaborador.count({ where: { colaboradorId } })
+    ]);
 
-      return {
-        totalSacado: totalSacado._sum.valor || 0,
-        totalPendente: totalPendente._sum.valor || 0
-      };
-    } catch (error) {
-      console.error('Erro ao obter resumo de saques:', error);
-      throw new Error('Erro ao obter resumo de saques');
-    }
+    return {
+      totalSacado: sacado._sum.valor || 0,
+      totalPendente: pendente._sum.valor || 0,
+      quantidadeSaques: quantidade
+    };
   }
 
-  /**
-   * Atualizar status de saque
-   */
-  async atualizarStatusSaque(saqueId, novoStatus, observacoes = null) {
-    try {
-      const saque = await prisma.saqueColaborador.findUnique({ where: { id: saqueId } });
-      if (!saque) throw new Error('Saque não encontrado');
-
-      const saqueAtualizado = await prisma.saqueColaborador.update({
-        where: { id: saqueId },
-        data: {
-          status: novoStatus,
-          observacoes: observacoes || saque.observacoes,
-          dataProcessamento: ['APROVADO', 'REJEITADO', 'CONCLUIDO'].includes(novoStatus)
-            ? new Date()
-            : saque.dataProcessamento
-        }
-      });
-
-      return { sucesso: true, saque: saqueAtualizado, mensagem: `Status do saque atualizado para ${novoStatus}` };
-    } catch (error) {
-      console.error('Erro ao atualizar status do saque:', error);
-      throw new Error(error.message || 'Erro ao atualizar status do saque');
-    }
+  // Histórico de saques do colaborador, mais recentes primeiro.
+  async listarSaques(colaboradorId, limite = 10, offset = 0) {
+    const saques = await prisma.saqueColaborador.findMany({
+      where: { colaboradorId },
+      orderBy: { criadoEm: 'desc' },
+      take: limite,
+      skip: offset,
+      select: { id: true, valor: true, status: true, criadoEm: true }
+    });
+    return saques;
   }
 
-  /**
-   * Cancelar saque (apenas pendente)
-   */
+  // Cria a solicitação de saque validando valor mínimo e saldo.
+  async criarSolicitacaoSaque(colaboradorId, valor, chavePix, observacoes = null) {
+    const numero = Number(valor);
+    if (!Number.isFinite(numero) || numero <= 0) {
+      throw new Error('Informe um valor de saque válido.');
+    }
+    if (numero < VALOR_MINIMO_SAQUE) {
+      throw new Error(`O valor mínimo para saque é ${formatarReal(VALOR_MINIMO_SAQUE)}.`);
+    }
+
+    const saldoDisponivel = await this.calcularSaldoColaborador(colaboradorId);
+    if (numero > saldoDisponivel) {
+      throw new Error('Saldo insuficiente para realizar o saque.');
+    }
+
+    return prisma.saqueColaborador.create({
+      data: {
+        colaboradorId,
+        valor: numero,
+        chavePix: chavePix || null,
+        observacoes: observacoes || null,
+        status: 'PENDENTE'
+      }
+    });
+  }
+
+  // Cancela um saque pendente do próprio colaborador.
   async cancelarSaque(saqueId, colaboradorId) {
-    try {
-      const saque = await prisma.saqueColaborador.findFirst({
-        where: { id: saqueId, colaboradorId, status: 'PENDENTE' }
-      });
+    const saque = await prisma.saqueColaborador.findFirst({
+      where: { id: saqueId, colaboradorId, status: 'PENDENTE' }
+    });
 
-      if (!saque) throw new Error('Saque não encontrado ou não pode ser cancelado');
-
-      const saqueAtualizado = await prisma.saqueColaborador.update({
-        where: { id: saqueId },
-        data: { status: 'REJEITADO', observacoes: 'Cancelado pelo colaborador' }
-      });
-
-      return { sucesso: true, saque: saqueAtualizado, mensagem: 'Saque cancelado com sucesso' };
-    } catch (error) {
-      console.error('Erro ao cancelar saque:', error);
-      throw new Error(error.message || 'Erro ao cancelar saque');
+    if (!saque) {
+      throw new Error('Saque não encontrado ou não pode ser cancelado.');
     }
+
+    return prisma.saqueColaborador.update({
+      where: { id: saqueId },
+      data: {
+        status: 'REJEITADO',
+        observacoes: 'Cancelado pelo colaborador',
+        dataProcessamento: new Date()
+      }
+    });
   }
 
-  /**
-   * Obter dados completos para página de saque
-   */
+  // Payload completo da tela de financeiro do colaborador.
   async obterDadosPaginaSaque(colaboradorId) {
-    try {
-      const saldoDisponivel = await this.calcularSaldoColaborador(colaboradorId);
-      const resumoSaques = await this.obterResumoSaques(colaboradorId);
-      const ultimosSaques = await this.listarSaquesColaborador(colaboradorId, 10);
+    const [saldoDisponivel, resumoSaques, saquesRecentes, clientes] = await Promise.all([
+      this.calcularSaldoColaborador(colaboradorId),
+      this.obterResumoSaques(colaboradorId),
+      this.listarSaques(colaboradorId, 10),
+      listarClientesComAssinatura(colaboradorId)
+    ]);
 
-      return {
-        carteira: {
-          saldoDisponivel,
-          saldoBloqueado: resumoSaques.totalPendente,
-          totalComissoes: saldoDisponivel + resumoSaques.totalSacado // antes dos descontos
-        },
-        resumoSaques,
-        ultimosSaques: ultimosSaques.saques,
-        valorMinimoSaque: SaqueService.VALOR_MINIMO_SAQUE
-      };
-    } catch (error) {
-      console.error('Erro ao obter dados da página de saque:', error);
-      throw new Error('Erro ao obter dados da página de saque');
-    }
+    const clientesPagos = clientes.filter(
+      (cliente) => calcularComissaoAssinatura(cliente.assinaturas[0]) > 0
+    ).length;
+
+    return {
+      saldo: {
+        disponivel: saldoDisponivel,
+        bloqueado: resumoSaques.totalPendente,
+        valorMinimo: VALOR_MINIMO_SAQUE
+      },
+      resumoSaques,
+      saquesRecentes,
+      estatisticasClientes: {
+        total: clientes.length,
+        pagos: clientesPagos,
+        gratuitos: clientes.length - clientesPagos
+      }
+    };
   }
 }
 

@@ -1,4 +1,5 @@
 import authService from '../services/auth.service.js';
+import { setAuthCookie, clearAuthCookie } from '../lib/session.js';
 
 export const register = async (req, res) => {
   try {
@@ -30,16 +31,9 @@ export const login = async (req, res) => {
     console.log('🔐 Controller - Resposta do service:', { status: response.status, hasToken: !!token });
 
     if (token) {
-      res.cookie('token', token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
-        maxAge: 1000 * 60 * 60 * 12, // 12 horas
-        ...(process.env.NODE_ENV !== 'production' && { domain: 'localhost' })
-      });
-      
-      // Incluir token na resposta para o frontend salvar no localStorage
-      response.token = token;
+      // Sessão em cookie HttpOnly (padrão DVON). O token NÃO é devolvido no
+      // corpo da resposta, portanto nunca fica acessível ao JavaScript.
+      setAuthCookie(res, token);
     }
 
     console.log('🔐 Controller - Enviando resposta:', response.status);
@@ -58,8 +52,19 @@ export const login = async (req, res) => {
 };
 
 export const logout = async (_, res) => {
-  res.clearCookie('token');
+  clearAuthCookie(res);
   res.json({ status: 200, message: 'Logout efetuado com sucesso' });
+};
+
+// Retorna o usuário autenticado a partir da sessão (cookie HttpOnly).
+// Usa `verificaSessao` na rota, então funciona mesmo com senha pendente.
+export const me = async (req, res) => {
+  res.json({ usuario: req.user || null });
+};
+
+export const changePassword = async (req, res) => {
+  const response = await authService.changePassword(req, req.body);
+  res.status(response.status).json(response);
 };
 
 export const forgotPassword = async (req, res) => {

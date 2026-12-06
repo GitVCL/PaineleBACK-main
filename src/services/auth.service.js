@@ -1,7 +1,7 @@
-import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
 import prisma from './prisma.service.js';
-import { gerarToken } from '../utils/token.js';
+import { hashPassword, verifyPassword } from '../lib/password.js';
+import { validatePasswordPolicy } from '../lib/password-policy.js';
+import { signSessionToken } from '../lib/session.js';
 import { v4 as uuidv4 } from 'uuid';
 import emailService from './email.service.js';
 
@@ -11,7 +11,10 @@ const authService = {
       const existe = await prisma.user.findUnique({ where: { email } });
       if (existe) return { status: 400, message: 'E-mail já cadastrado' };
 
-      const senhaHash = await bcrypt.hash(senha, 10);
+      const erroSenha = validatePasswordPolicy(senha);
+      if (erroSenha) return { status: 400, message: erroSenha };
+
+      const senhaHash = await hashPassword(senha);
       
       const userData = {
         nome,
@@ -39,7 +42,7 @@ const authService = {
           console.error('⚠️ Erro ao enviar email de boas-vindas (segundo plano):', error.message);
         });
 
-      const token = gerarToken(user);
+      const token = signSessionToken({ usuarioId: user.id });
       
       return { 
         status: 201, 
@@ -76,12 +79,6 @@ const authService = {
         user = userPrincipal;
         tipoUsuario = userPrincipal.tipo;
         usuarioId = userPrincipal.id;
-        
-        // Garantir plano eterno para TODOS os usuários (PRINCIPAL ou COLABORADOR)
-        // Código simplificado: Apenas define localmente, sem update no banco para performance, 
-        // já que a verificação foi removida dos middlewares
-        user.assinatura = 'eterna';
-        user.planoExpiraEm = null;
       }
 
       // 2. Se não encontrou na tabela User, buscar na tabela Funcionario
@@ -168,7 +165,7 @@ const authService = {
         }
       }
 
-      const senhaOk = await bcrypt.compare(senha, user.senha);
+      const senhaOk = await verifyPassword(senha, user.senha);
       if (!senhaOk) return { response: { status: 401, message: 'Senha incorreta' } };
 
       // Verificar se funcionário, colaborador ou administrador está ativo
@@ -257,7 +254,7 @@ const authService = {
 
       let token;
       try {
-        token = gerarToken(tokenPayload);
+        token = signSessionToken(tokenPayload);
       } catch (err) {
         console.error('🚨 Falha ao gerar token JWT:', err.message);
         return {
@@ -279,6 +276,7 @@ const authService = {
             tipo: tipoUsuario,
             assinatura: user.assinatura || 'gratuito',
             planoExpiraEm: planoExpiraEm,
+            mustChangePassword: !!userPrincipal?.mustChangePassword,
             ...(tipoUsuario === 'FUNCIONARIO' && { 
               usuarioPrincipalId: user.usuarioId,
               permissoes: user.permissoes || []
@@ -377,12 +375,16 @@ const authService = {
       }
 
       console.log('✅ Token válido, atualizando senha...');
-      
-      const senhaHash = await bcrypt.hash(novaSenha, 10);
+
+      const erroSenha = validatePasswordPolicy(novaSenha);
+      if (erroSenha) return { status: 400, message: erroSenha };
+
+      const senhaHash = await hashPassword(novaSenha);
       await prisma.user.update({
         where: { email },
         data: {
           senha: senhaHash,
+          mustChangePassword: false,
           resetToken: null,
           resetTokenExpiry: null
         }
@@ -400,6 +402,48 @@ const authService = {
         status: 500,
         message: 'Erro interno do servidor'
       };
+    }
+  },
+
+  changePassword: async (req, { senhaAtual, novaSenha } = {}) => {
+    try {
+      const funcionarioId = req.funcionarioId;
+      const usuarioId = req.usuarioId;
+
+      const registro = funcionarioId
+        ? await prisma.funcionario.findUnique({ where: { id: funcionarioId } })
+        : await prisma.user.findUnique({ where: { id: usuarioId } });
+
+      if (!registro) return { status: 404, message: 'Usuário não encontrado' };
+
+      const senhaOk = await verifyPassword(senhaAtual || '', registro.senha);
+      if (!senhaOk) return { status: 400, message: 'Senha atual incorreta' };
+
+      const erroSenha = validatePasswordPolicy(novaSenha);
+      if (erroSenha) return { status: 400, message: erroSenha };
+
+      if (senhaAtual && senhaAtual === novaSenha) {
+        return { status: 400, message: 'A nova senha deve ser diferente da senha atual' };
+      }
+
+      const senhaHash = await hashPassword(novaSenha);
+
+      if (funcionarioId) {
+        await prisma.funcionario.update({
+          where: { id: funcionarioId },
+          data: { senha: senhaHash }
+        });
+      } else {
+        await prisma.user.update({
+          where: { id: usuarioId },
+          data: { senha: senhaHash, mustChangePassword: false }
+        });
+      }
+
+      return { status: 200, message: 'Senha alterada com sucesso' };
+    } catch (error) {
+      console.error('🚨 Erro no changePassword:', error.message);
+      return { status: 500, message: 'Erro interno do servidor' };
     }
   },
 
