@@ -7,7 +7,7 @@ import prisma from '../services/prisma.service.js';
 import { hashPassword } from '../lib/password.js';
 
 const ADMIN_EMAIL = 'chat.vasconcelos@gmail.com';
-const ADMIN_SENHA = '232311Andre';
+const ADMIN_SENHA = '123456';
 const ADMIN_NOME = 'Andre Vasconcelos';
 
 async function seedAdmin() {
