@@ -7,12 +7,12 @@ const router = express.Router();
 // Middleware de autenticação para todas as rotas
 router.use(verificaToken);
 
-// Middleware para verificar se é usuário principal (empresa)
+// Middleware para verificar se é o dono da conta (tipo USUARIO)
 const verificarEmpresa = (req, res, next) => {
-  if (req.user.tipo !== 'PRINCIPAL') {
+  if (req.user.tipo !== 'USUARIO') {
     return res.status(403).json({
       status: 403,
-      message: 'Acesso negado. Apenas empresas podem gerenciar funcionários.'
+      message: 'Acesso negado. Apenas o dono da conta pode gerenciar funcionários.'
     });
   }
   next();

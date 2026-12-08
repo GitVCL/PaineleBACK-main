@@ -28,6 +28,7 @@ import assinaturaRoutes from './src/routes/assinatura.routes.js';
 import webhooksRoutes from './src/routes/webhooks.routes.js';
 import colaboradorRoutes from './src/routes/colaborador.routes.js';
 import saqueRoutes from './src/routes/saque.routes.js';
+import adminRoutes from './src/routes/admin.routes.js';
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -101,6 +102,7 @@ app.use('/api/console', consoleRoutes);
 app.use('/api/assinaturas', assinaturaRoutes);
 app.use('/api/colaborador', colaboradorRoutes);
 app.use('/api/saque', saqueRoutes);
+app.use('/api/admin', adminRoutes);
 
 
 

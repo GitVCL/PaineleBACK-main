@@ -2,7 +2,7 @@ import prisma from './prisma.service.js';
 
 /**
  * Serviço de auditoria para registrar movimentações no console do proprietário.
- * Sempre grava no contexto do usuário PRINCIPAL (req.usuarioId).
+ * Sempre grava no contexto do usuário dono da conta (req.usuarioId).
  */
 const auditService = {
   /**
@@ -26,7 +26,7 @@ const auditService = {
         return;
       }
 
-      const actorTipo = req?.user?.tipo || 'PRINCIPAL';
+      const actorTipo = req?.user?.tipo || 'USUARIO';
       const ip = req?.headers?.['x-forwarded-for'] || req?.ip || null;
       const userAgent = req?.headers?.['user-agent'] || null;
 
@@ -47,7 +47,7 @@ const auditService = {
       if (actorTipo === 'FUNCIONARIO' && req.funcionarioId) {
         data.actorFuncionarioId = req.funcionarioId;
       }
-      if (actorTipo === 'PRINCIPAL' && req.usuarioId) {
+      if (actorTipo === 'USUARIO' && req.usuarioId) {
         data.actorUsuarioId = req.usuarioId;
       }
       if (actorTipo === 'ADMIN' && req.adminId) {

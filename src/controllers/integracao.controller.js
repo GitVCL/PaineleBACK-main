@@ -54,7 +54,7 @@ const integracaoController = {
           email,
           senha: senhaHash,
           telefone: telefone || null,
-          tipo: 'PRINCIPAL',
+          tipo: 'USUARIO',
           assinatura: 'teste',
           planoExpiraEm,
           statusPagamento: 'TESTE',

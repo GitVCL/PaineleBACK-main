@@ -23,4 +23,16 @@ export const obterClientes = async (req, res) => {
   }
 };
 
-export default { obterMetricas, obterClientes };
+// Cria uma conta de usuário vinculada a este colaborador.
+export const criarCliente = async (req, res) => {
+  try {
+    const cliente = await colaboradorService.criarCliente(req.colaboradorId, req.body || {});
+    res.status(201).json({ status: 201, message: 'Usuário criado com sucesso.', cliente });
+  } catch (error) {
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    if (status >= 500) console.error('Erro ao criar cliente:', error);
+    res.status(status).json({ status, message: error?.message || 'Erro interno do servidor.' });
+  }
+};
+
+export default { obterMetricas, obterClientes, criarCliente };

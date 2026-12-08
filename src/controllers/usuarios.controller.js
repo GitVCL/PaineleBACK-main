@@ -147,7 +147,7 @@ const usuariosController = {
           email,
           senha: senhaHash,
           telefone: telefone || null,
-          tipo: 'PRINCIPAL', // Criar usuário normal
+          tipo: 'USUARIO', // Criar usuário normal
           principalId: contaPrincipal.id, // Vincular à conta principal
           assinatura: 'eterna', // Plano eterno
           planoExpiraEm: null, // Sem expiração

@@ -7,6 +7,7 @@
     "dev": "nodemon server.js",
     "start": "prisma db push --accept-data-loss --schema=src/prisma/schema.prisma && node server.js",
     "prisma": "prisma",
+    "seed": "node src/scripts/seedAdmin.js",
     "migrate": "npx prisma migrate dev --schema=src/prisma/schema.prisma"
   },
   "prisma": {

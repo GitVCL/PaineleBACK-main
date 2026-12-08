@@ -28,7 +28,7 @@ model User {
   verificationTokenExpiry DateTime?
   verificationCode    String?
   telefone            String?
-  tipo                String          @default("PRINCIPAL")
+  tipo                String          @default("USUARIO")
   // Gate de troca de senha (padrão DVON): quando true, o usuário só consegue
   // acessar /me e change-password até redefinir a senha.
   mustChangePassword  Boolean         @default(false)
@@ -58,6 +58,10 @@ model User {
   colaborador         User?               @relation("ColaboradorClientes", fields: [colaboradorId], references: [id])
   clientesIndicados   User[]              @relation("ColaboradorClientes")
   saquesColaborador   SaqueColaborador[]  @relation("SaquesDoColaborador")
+
+  // Solicitações de renovação/assinatura via Pix que o usuário envia e o admin
+  // aprova (fluxo manual enquanto o gateway de pagamento não está conectado).
+  renovacoes          SolicitacaoRenovacao[] @relation("RenovacoesDoUsuario")
 }
 
 model Produto {
@@ -281,4 +285,34 @@ model SaqueColaborador {
 
   @@index([colaboradorId, criadoEm])
   @@map("SaqueColaborador")
+}
+
+enum StatusRenovacao {
+  PENDENTE
+  APROVADA
+  REJEITADA
+}
+
+// Solicitação de renovação/assinatura enviada pelo usuário (pagamento via Pix)
+// e aprovada manualmente pelo admin. Ao aprovar, o plano do usuário é ativado
+// por 30 dias (ver renovacao.service.js).
+model SolicitacaoRenovacao {
+  id              String          @id @default(uuid())
+  usuarioId       String
+  plano           PlanoTipo
+  status          StatusRenovacao @default(PENDENTE)
+  valor           Float
+  chavePix        String?
+  observacoes     String?
+  motivoRejeicao  String?
+  processadoPorId String?
+  processadoEm    DateTime?
+  criadoEm        DateTime        @default(now())
+  atualizadoEm    DateTime        @updatedAt
+
+  usuario User @relation("RenovacoesDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId, criadoEm])
+  @@index([status, criadoEm])
+  @@map("SolicitacaoRenovacao")
 }

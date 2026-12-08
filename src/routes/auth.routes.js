@@ -4,7 +4,8 @@ import verificaToken, { verificaSessao } from '../middlewares/verificaToken.js';
 
 const router = express.Router();
 
-router.post('/register', authController.register);
+// O cadastro público foi desativado: as contas são criadas pelo admin
+// (colaborador) ou pelo colaborador (usuário).
 router.post('/login', authController.login);
 router.post('/logout', authController.logout);
 router.post('/forgot-password', authController.forgotPassword);

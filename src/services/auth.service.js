@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import emailService from './email.service.js';
 
 const authService = {
-  register: async ({ nome, email, senha, tipo = 'PRINCIPAL' }) => {
+  register: async ({ nome, email, senha, tipo = 'USUARIO' }) => {
     try {
       const existe = await prisma.user.findUnique({ where: { email } });
       if (existe) return { status: 400, message: 'E-mail já cadastrado' };
@@ -193,15 +193,8 @@ const authService = {
       }
       */
 
-      // Para administradores, verificar se está ativo
-      if (tipoUsuario === 'ADMIN' && !user.ativo) {
-        return {
-          response: {
-            status: 403,
-            message: 'Conta de administrador desativada.'
-          }
-        };
-      }
+      // Para administradores não há campo `ativo` na tabela User; o acesso é
+      // controlado pelo próprio tipo ADMIN.
 
       // Não bloquear login por plano expirado - deixar o frontend controlar o acesso às páginas
       const planoExpiraEm = tipoUsuario === 'FUNCIONARIO' ? usuarioPrincipal?.planoExpiraEm : user.planoExpiraEm;
@@ -282,9 +275,8 @@ const authService = {
               permissoes: user.permissoes || []
             }),
             ...(tipoUsuario === 'COLABORADOR' && {
-              colaboradorId: user.id, // Adicionar colaboradorId para colaboradores
-              telefone: user.telefone,
-              dataAdmissao: user.dataAdmissao
+              colaboradorId: user.id,
+              telefone: user.telefone
             }),
             ...(tipoUsuario === 'ADMIN' && {
               adminId: user.id,

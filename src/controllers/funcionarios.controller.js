@@ -1,19 +1,20 @@
 import prisma from '../services/prisma.service.js';
 import { hashPassword } from '../lib/password.js';
+import { limiteFuncionarios } from '../config/planos.js';
 import auditService from '../services/audit.service.js';
 
 const funcionariosController = {
   // Listar todos os funcionários
-  // Listar funcionários do usuário PRINCIPAL
+  // Listar funcionários do usuário dono da conta (tipo USUARIO)
   listar: async (req, res) => {
     try {
       const usuarioPrincipal = req.user;
       
-      // Verificar se é usuário PRINCIPAL
-      if (usuarioPrincipal.tipo !== 'PRINCIPAL') {
+      // Verificar se é o dono da conta (tipo USUARIO)
+      if (usuarioPrincipal.tipo !== 'USUARIO') {
         return res.status(403).json({
           status: 403,
-          message: 'Apenas usuários PRINCIPAL podem listar funcionários'
+          message: 'Apenas o dono da conta pode listar funcionários'
         });
       }
   
@@ -56,28 +57,33 @@ const funcionariosController = {
       // Log para debug
       console.log('Dados recebidos no backend:', { nome, email, permissoes });
       
-      // Obter dados do usuário PRINCIPAL logado
+      // Obter dados do usuário dono da conta logado
       const usuarioPrincipal = req.user;
       
-      // Verificar se é usuário PRINCIPAL
-      if (usuarioPrincipal.tipo !== 'PRINCIPAL') {
+      // Verificar se é o dono da conta (tipo USUARIO)
+      if (usuarioPrincipal.tipo !== 'USUARIO') {
         return res.status(403).json({
           status: 403,
-          message: 'Apenas usuários PRINCIPAL podem criar funcionários'
+          message: 'Apenas o dono da conta pode criar funcionários'
         });
       }
 
-      // Verificar limite de funcionários baseado no plano
+      // Limite de funcionários conforme o plano: PRO não tem acesso (0) e o
+      // PREMIUM permite até 4.
+      const limiteMaximo = limiteFuncionarios(usuarioPrincipal.assinatura);
+      if (limiteMaximo <= 0) {
+        return res.status(403).json({
+          status: 403,
+          message: 'Seu plano não inclui funcionários. Faça upgrade para o PREMIUM.'
+        });
+      }
+
       const funcionariosExistentes = await prisma.funcionario.count({
         where: {
           usuarioId: usuarioPrincipal.id,
           ativo: true
         }
       });
-
-      const planoAtual = (usuarioPrincipal.assinatura || '').toLowerCase();
-      const planosComLimiteCinco = ['premium', 'teste', 'versao', 'versão'];
-      const limiteMaximo = planosComLimiteCinco.includes(planoAtual) ? 5 : 2;
 
       if (funcionariosExistentes >= limiteMaximo) {
         return res.status(400).json({
