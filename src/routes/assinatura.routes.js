@@ -13,7 +13,7 @@ import {
   criarCheckout,
   cancelarAssinatura
 } from '../controllers/assinatura.controller.js';
-import { solicitarRenovacao, minhaRenovacao } from '../controllers/renovacao.controller.js';
+import { solicitarRenovacao, minhaRenovacao, cancelarRenovacao } from '../controllers/renovacao.controller.js';
 
 const router = express.Router();
 
@@ -31,6 +31,7 @@ router.post('/cancelar', verificaTokenFlexivel, cancelarAssinatura);
 
 // Fluxo manual via Pix: o usuário solicita o plano e o admin aprova.
 router.post('/solicitar', verificaTokenFlexivel, solicitarRenovacao);
+router.post('/solicitar/cancelar', verificaTokenFlexivel, cancelarRenovacao);
 router.get('/minha-solicitacao', verificaTokenFlexivel, minhaRenovacao);
 
 export default router;

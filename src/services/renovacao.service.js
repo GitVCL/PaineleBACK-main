@@ -79,10 +79,12 @@ const renovacaoService = {
     });
     if (pendente) return pendente;
 
-    // Limite de 2 solicitações a cada 24 horas.
+    // Limite de 2 solicitações a cada 24 horas. Solicitações canceladas pelo
+    // próprio usuário (para corrigir um plano escolhido por engano) não entram
+    // na contagem, permitindo refazer a solicitação.
     const desde = new Date(Date.now() - JANELA_LIMITE_MS);
     const solicitacoes24h = await prisma.solicitacaoRenovacao.count({
-      where: { usuarioId, criadoEm: { gte: desde } }
+      where: { usuarioId, criadoEm: { gte: desde }, status: { not: 'CANCELADA' } }
     });
     if (solicitacoes24h >= LIMITE_SOLICITACOES_24H) {
       throw httpError(
@@ -112,6 +114,21 @@ const renovacaoService = {
     return prisma.solicitacaoRenovacao.findFirst({
       where: { usuarioId },
       orderBy: { criadoEm: 'desc' }
+    });
+  },
+
+  // Cancela a solicitação pendente do próprio usuário (ex.: plano escolhido por
+  // engano), liberando-o para enviar uma nova solicitação.
+  async cancelar(usuarioId) {
+    const pendente = await prisma.solicitacaoRenovacao.findFirst({
+      where: { usuarioId, status: 'PENDENTE' },
+      orderBy: { criadoEm: 'desc' }
+    });
+    if (!pendente) throw httpError(404, 'Não há solicitação pendente para cancelar.');
+
+    return prisma.solicitacaoRenovacao.update({
+      where: { id: pendente.id },
+      data: { status: 'CANCELADA', processadoEm: new Date() }
     });
   },
 

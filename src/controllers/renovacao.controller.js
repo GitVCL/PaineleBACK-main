@@ -29,4 +29,21 @@ export const minhaRenovacao = async (req, res) => {
   }
 };
 
-export default { solicitarRenovacao, minhaRenovacao };
+// POST /api/assinaturas/solicitar/cancelar
+// Cancela a solicitação pendente do próprio usuário para permitir refazê-la.
+export const cancelarRenovacao = async (req, res) => {
+  try {
+    const renovacao = await renovacaoService.cancelar(req.usuarioId);
+    res.json({
+      status: 200,
+      message: 'Solicitação cancelada. Você pode escolher um plano novamente.',
+      renovacao
+    });
+  } catch (error) {
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    if (status >= 500) console.error('Erro ao cancelar solicitação:', error);
+    res.status(status).json({ status, message: error?.message || 'Erro interno do servidor.' });
+  }
+};
+
+export default { solicitarRenovacao, minhaRenovacao, cancelarRenovacao };

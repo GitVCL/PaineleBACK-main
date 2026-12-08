@@ -291,6 +291,7 @@ enum StatusRenovacao {
   PENDENTE
   APROVADA
   REJEITADA
+  CANCELADA
 }
 
 // Solicitação de renovação/assinatura enviada pelo usuário (pagamento via Pix)
