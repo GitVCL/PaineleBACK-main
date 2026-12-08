@@ -165,7 +165,12 @@ const authService = {
         }
       }
 
-      const senhaOk = await verifyPassword(senha, user.senha);
+      // Primeiro acesso: conta criada sem senha (senha vazia) e marcada para
+      // troca obrigatória. Nesse caso o usuário entra apenas com o e-mail e é
+      // levado a definir a senha (a rota /change-password não exige a atual).
+      const primeiroAcesso =
+        !!userPrincipal && userPrincipal.mustChangePassword === true && !userPrincipal.senha;
+      const senhaOk = primeiroAcesso ? true : await verifyPassword(senha, user.senha);
       if (!senhaOk) return { response: { status: 401, message: 'Senha incorreta' } };
 
       // Verificar se funcionário, colaborador ou administrador está ativo
@@ -270,6 +275,8 @@ const authService = {
             assinatura: user.assinatura || 'gratuito',
             planoExpiraEm: planoExpiraEm,
             mustChangePassword: !!userPrincipal?.mustChangePassword,
+            // Indica se a conta já tem senha definida (false = primeiro acesso).
+            senhaDefinida: !!user.senha,
             ...(tipoUsuario === 'FUNCIONARIO' && { 
               usuarioPrincipalId: user.usuarioId,
               permissoes: user.permissoes || []
@@ -408,7 +415,10 @@ const authService = {
 
       if (!registro) return { status: 404, message: 'Usuário não encontrado' };
 
-      const senhaOk = await verifyPassword(senhaAtual || '', registro.senha);
+      // Primeiro acesso: a conta ainda não tem senha, então não existe "senha
+      // atual" para validar — o usuário apenas define a nova senha.
+      const primeiroAcesso = registro.mustChangePassword === true && !registro.senha;
+      const senhaOk = primeiroAcesso ? true : await verifyPassword(senhaAtual || '', registro.senha);
       if (!senhaOk) return { status: 400, message: 'Senha atual incorreta' };
 
       const erroSenha = validatePasswordPolicy(novaSenha);
