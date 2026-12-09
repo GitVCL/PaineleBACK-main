@@ -17,17 +17,21 @@
 // somente no auth-service); na SAÍDA, `senha` é o hash armazenado.
 import axios from 'axios';
 
-// Normaliza a URL do auth-service: a Railway às vezes fornece só o host interno
-// (ex.: "paineleauth-main.railway.internal:3002"), sem o esquema. Sem o
-// "http://" o axios lança ERR_INVALID_URL e o login retorna 500.
+// Normaliza a URL do auth-service. A Railway às vezes fornece só o host interno
+// (ex.: "paineleauth-main.railway.internal"), sem o esquema. Sem o "http://" o
+// axios lança ERR_INVALID_URL e o login retorna 500.
+// - Sem porta e sem esquema  → assume HTTP interno na porta do serviço (:3002).
+// - Sem porta e com http://  → assume HTTP interno na porta do serviço (:3002).
+// - Sem porta e com https:// → mantém HTTPS na 443 (domínio público).
+// - Com porta                → preserva exatamente o informado.
 function normalizarUrl(raw) {
   const valor = String(raw || '').trim().replace(/\/+$/, '');
   const comEsquema = /^https?:\/\//i.test(valor) ? valor : `http://${valor}`;
   try {
     const { protocol, hostname, port } = new URL(comEsquema);
-    // Porta padrão do auth-service quando o host interno vem sem porta.
-    const porta = port || '3002';
-    return `${protocol}//${hostname}:${porta}`;
+    if (port) return `${protocol}//${hostname}:${port}`;
+    if (protocol === 'https:') return `${protocol}//${hostname}`;
+    return `${protocol}//${hostname}:3002`;
   } catch {
     return comEsquema;
   }
