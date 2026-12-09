@@ -7,12 +7,11 @@ import 'dotenv/config';
 import prisma from '../services/prisma.service.js';
 import { hashPassword } from '../lib/password.js';
 
-// Conta principal de administrador. Nasce SEM senha (primeiro acesso): no
-// primeiro login entra apenas com o e-mail e é obrigado a definir a própria
-// senha. Por isso `senha` fica vazia e `mustChangePassword = true`.
-// ATENÇÃO: rodar este seed novamente zera a senha e volta ao primeiro acesso.
+// Conta principal de administrador. Entra com senha normal (sem tela de troca
+// obrigatória). A senha pode ser alterada depois dentro do sistema.
+// ATENÇÃO: rodar este seed novamente redefine a senha para o valor abaixo.
 const ADMIN_EMAIL = 'chat.vasconcelos@gmail.com';
-const ADMIN_SENHA = '';
+const ADMIN_SENHA = '123456';
 const ADMIN_NOME = 'Andre Vasconcelos';
 
 async function seedAdmin() {
@@ -26,7 +25,7 @@ async function seedAdmin() {
         senha: senhaHash,
         tipo: 'ADMIN',
         emailVerificado: true,
-        mustChangePassword: true
+        mustChangePassword: false
       },
       create: {
         nome: ADMIN_NOME,
@@ -34,7 +33,7 @@ async function seedAdmin() {
         senha: senhaHash,
         tipo: 'ADMIN',
         emailVerificado: true,
-        mustChangePassword: true,
+        mustChangePassword: false,
         assinatura: 'eterna',
         assinaturaPaga: true,
         statusPagamento: 'PAGO',
@@ -42,7 +41,7 @@ async function seedAdmin() {
       }
     });
 
-    console.log(`✅ Admin garantido: ${admin.email} (primeiro acesso sem senha)`);
+    console.log(`✅ Admin garantido: ${admin.email} (login com senha normal)`);
   } catch (error) {
     console.error('❌ Erro ao criar o admin:', error);
     process.exitCode = 1;

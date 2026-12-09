@@ -52,8 +52,9 @@ export const criarColaborador = async (req, res) => {
         empresa: empresa || null,
         tipo: 'COLABORADOR',
         emailVerificado: true,
-        // Padrão DVON: o colaborador troca a senha no primeiro acesso.
-        mustChangePassword: true
+        // Sem troca obrigatória de senha no primeiro acesso: o colaborador
+        // entra direto no painel e troca a senha quando quiser.
+        mustChangePassword: false
       },
       select: selecaoColaborador
     });
