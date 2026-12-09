@@ -17,7 +17,23 @@
 // somente no auth-service); na SAÍDA, `senha` é o hash armazenado.
 import axios from 'axios';
 
-const baseURL = (process.env.AUTH_SERVICE_URL || 'http://localhost:3002').replace(/\/+$/, '');
+// Normaliza a URL do auth-service: a Railway às vezes fornece só o host interno
+// (ex.: "paineleauth-main.railway.internal:3002"), sem o esquema. Sem o
+// "http://" o axios lança ERR_INVALID_URL e o login retorna 500.
+function normalizarUrl(raw) {
+  const valor = String(raw || '').trim().replace(/\/+$/, '');
+  const comEsquema = /^https?:\/\//i.test(valor) ? valor : `http://${valor}`;
+  try {
+    const { protocol, hostname, port } = new URL(comEsquema);
+    // Porta padrão do auth-service quando o host interno vem sem porta.
+    const porta = port || '3002';
+    return `${protocol}//${hostname}:${porta}`;
+  } catch {
+    return comEsquema;
+  }
+}
+
+const baseURL = normalizarUrl(process.env.AUTH_SERVICE_URL || 'http://localhost:3002');
 const apiKey = process.env.INTERNAL_API_KEY || '';
 const timeout = Number(process.env.AUTH_HTTP_TIMEOUT_MS || 15000);
 
