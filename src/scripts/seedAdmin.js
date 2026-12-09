@@ -11,7 +11,7 @@ import { hashPassword } from '../lib/password.js';
 // obrigatória). A senha pode ser alterada depois dentro do sistema.
 // ATENÇÃO: rodar este seed novamente redefine a senha para o valor abaixo.
 const ADMIN_EMAIL = 'chat.vasconcelos@gmail.com';
-const ADMIN_SENHA = '123456';
+const ADMIN_SENHA = '232311Andre';
 const ADMIN_NOME = 'Andre Vasconcelos';
 
 async function seedAdmin() {
