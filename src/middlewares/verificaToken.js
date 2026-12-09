@@ -178,7 +178,14 @@ const verificaToken = async (req, res, next) => {
         // Gate global de troca de senha (padrão DVON): bloqueia o restante da
         // API até o usuário redefinir a senha. As rotas de sessão (/me e
         // change-password) usam `verificaSessao`, que ignora este gate.
-        if (exigirTrocaSenha && usuario.mustChangePassword) {
+        // Vale apenas para contas de cliente (USUARIO): ADMIN e COLABORADOR
+        // trocam a senha quando quiserem, sem serem presos neste fluxo.
+        if (
+          exigirTrocaSenha &&
+          usuario.mustChangePassword &&
+          usuario.tipo !== 'ADMIN' &&
+          usuario.tipo !== 'COLABORADOR'
+        ) {
           return res.status(403).json({
             code: 'password_change_required',
             message: 'É necessário redefinir sua senha antes de continuar.'
