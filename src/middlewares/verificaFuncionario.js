@@ -23,21 +23,14 @@ const verificaFuncionario = async (req, res, next) => {
 
     console.log('🔍 Buscando funcionário:', funcionarioId);
 
-    // Buscar funcionário no banco
+    // Buscar funcionário no banco (a conta principal vem do auth-service).
     const funcionario = await prisma.funcionario.findUnique({
-      where: { id: funcionarioId },
-      include: {
-        usuario: {
-          select: {
-            id: true,
-            nome: true,
-            email: true,
-            assinatura: true,
-            planoExpiraEm: true
-          }
-        }
-      }
+      where: { id: funcionarioId }
     });
+
+    if (funcionario) {
+      funcionario.usuario = await prisma.user.findUnique({ where: { id: funcionario.usuarioId } });
+    }
 
     if (!funcionario) {
       console.log('❌ Funcionário não encontrado:', funcionarioId);
@@ -61,7 +54,7 @@ const verificaFuncionario = async (req, res, next) => {
     req.funcionario = funcionario;
     req.funcionarioId = funcionario.id;
     req.usuarioPrincipal = funcionario.usuario;
-    req.usuarioId = funcionario.usuario.id; // ID do usuário principal (empresa)
+    req.usuarioId = funcionario.usuarioId; // ID do usuário principal (empresa)
 
     next();
   } catch (error) {

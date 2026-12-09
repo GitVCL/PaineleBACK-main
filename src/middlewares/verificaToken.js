@@ -26,20 +26,14 @@ const verificaToken = async (req, res, next) => {
       
       // Buscar dados do funcionário
       const funcionario = await prisma.funcionario.findUnique({
-        where: { id: decoded.funcionarioId },
-        include: {
-          usuario: {
-            select: {
-              id: true,
-              nome: true,
-              email: true,
-              assinatura: true,
-              statusPagamento: true,
-              planoExpiraEm: true
-            }
-          }
-        }
+        where: { id: decoded.funcionarioId }
       });
+
+      // A conta do usuário principal vive no auth-service (relação `usuario`
+      // removida deste banco): resolvemos a conta por fora.
+      if (funcionario) {
+        funcionario.usuario = await prisma.user.findUnique({ where: { id: funcionario.usuarioId } });
+      }
 
       if (!funcionario) {
         console.log('❌ Funcionário não encontrado');
@@ -114,15 +108,7 @@ const verificaToken = async (req, res, next) => {
             email: true,
             ativo: true,
             permissoes: true,
-            usuarioId: true,
-            usuario: {
-              select: {
-                id: true,
-                nome: true,
-                assinatura: true,
-                planoExpiraEm: true
-              }
-            }
+            usuarioId: true
           }
         });
 
@@ -132,6 +118,9 @@ const verificaToken = async (req, res, next) => {
             inactive: true 
           });
         }
+
+        // Conta principal resolvida via auth-service.
+        funcionario.usuario = (await prisma.user.findUnique({ where: { id: funcionario.usuarioId } })) || {};
 
         // Definir dados do funcionário
         req.user = {
@@ -206,15 +195,7 @@ const verificaToken = async (req, res, next) => {
           email: true,
           ativo: true,
           permissoes: true,
-          usuarioId: true,
-          usuario: {
-            select: {
-              id: true,
-              nome: true,
-              assinatura: true,
-              planoExpiraEm: true
-            }
-          }
+          usuarioId: true
         }
       });
 
@@ -225,6 +206,9 @@ const verificaToken = async (req, res, next) => {
       if (!funcionario.ativo) {
         return res.status(403).json({ message: 'Funcionário inativo' });
       }
+
+      // Conta principal resolvida via auth-service.
+      funcionario.usuario = (await prisma.user.findUnique({ where: { id: funcionario.usuarioId } })) || {};
 
       // Definir dados do funcionário
       req.user = {

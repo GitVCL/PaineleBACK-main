@@ -7,62 +7,12 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id                  String          @id @default(uuid())
-  nome                String
-  email               String          @unique
-  senha               String
-  criadoEm            DateTime        @default(now())
-  
-  // Campos de assinatura mantidos mas simplificados para "Eterna/Gratuita"
-  assinatura          String          @default("eterna")
-  planoExpiraEm       DateTime?       // Será sempre null
-  assinaturaPaga      Boolean         @default(true)
-  statusPagamento     String          @default("PAGO")
-  
-  resetToken          String?
-  resetTokenExpiry    DateTime?
-  // Verificação de email
-  emailVerificado     Boolean         @default(false)
-  verificationToken   String?
-  verificationTokenExpiry DateTime?
-  verificationCode    String?
-  telefone            String?
-  tipo                String          @default("USUARIO")
-  // Gate de troca de senha (padrão DVON): quando true, o usuário só consegue
-  // acessar /me e change-password até redefinir a senha.
-  mustChangePassword  Boolean         @default(false)
-  
-  dataInicioTeste     DateTime        @default(now())
-  diasTestRestantes   Int             @default(0)
-  empresa             String?
-  principalId         String?
-  proximoVencimento   DateTime?
-  valorMensalidade    Float           @default(0)
-  valorTotal          Float           @default(0)
-  
-  despesas            Despesa[]       @relation("DespesasDoUsuario")
-  funcionariosEmpresa Funcionario[]   @relation("FuncionariosDoUsuario")
-  produtos            Produto[]       @relation("ProdutosDoUsuario")
-  principal           User?           @relation("PrincipalFuncionarios", fields: [principalId], references: [id])
-  funcionarios        User[]          @relation("PrincipalFuncionarios")
-  vendas              Venda[]         @relation("VendasDoUsuario")
-  movimentacoesConsole MovimentacaoConsole[] @relation("MovimentacoesDoUsuario")
-  assinaturas         Assinatura[]    @relation("AssinaturasDoUsuario")
-  pagamentos          Pagamento[]     @relation("PagamentosDoUsuario")
-
-  // Revenda (colaborador): o próprio usuário é o colaborador (tipo =
-  // "COLABORADOR") e seus clientes são outros usuários apontando para ele
-  // via colaboradorId. Autorelação, no mesmo padrão de principalId.
-  colaboradorId       String?
-  colaborador         User?               @relation("ColaboradorClientes", fields: [colaboradorId], references: [id])
-  clientesIndicados   User[]              @relation("ColaboradorClientes")
-  saquesColaborador   SaqueColaborador[]  @relation("SaquesDoColaborador")
-
-  // Solicitações de renovação/assinatura via Pix que o usuário envia e o admin
-  // aprova (fluxo manual enquanto o gateway de pagamento não está conectado).
-  renovacoes          SolicitacaoRenovacao[] @relation("RenovacoesDoUsuario")
-}
+// ---------------------------------------------------------------------------
+// As contas (login/senha/admin/colaborador) NÃO ficam mais neste banco: elas
+// vivem no auth-service (banco próprio de identidade). Aqui as tabelas de
+// negócio guardam apenas `usuarioId` (String) como referência — a resolução do
+// usuário é feita via services/identidade.service.js.
+// ---------------------------------------------------------------------------
 
 model Produto {
   id            String         @id @default(uuid())
@@ -78,7 +28,6 @@ model Produto {
   codigoBarras  String?
   codigosBarras CodigoBarras[]
   itensVenda    ItemVenda[]
-  usuario       User           @relation("ProdutosDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 
   @@unique([codigoBarras, usuarioId], name: "unique_codigo_por_usuario")
 }
@@ -105,7 +54,6 @@ model Venda {
   funcionarioId String?
   itensVenda    ItemVenda[]
   funcionario   Funcionario? @relation(fields: [funcionarioId], references: [id])
-  usuario       User         @relation("VendasDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 }
 
 model ItemVenda {
@@ -128,7 +76,6 @@ model Despesa {
   usuarioId    String
   criadoEm     DateTime @default(now())
   atualizadoEm DateTime @updatedAt
-  usuario      User     @relation("DespesasDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 }
 
 model Funcionario {
@@ -141,7 +88,6 @@ model Funcionario {
   atualizadoEm DateTime                 @updatedAt
   senha        String
   permissoes   String[]                 @default(["vendas"])
-  usuario      User                     @relation("FuncionariosDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
   notificacoes NotificacaoFuncionario[]
   vendas       Venda[]
 }
@@ -184,8 +130,6 @@ model MovimentacaoConsole {
   ip         String?
   userAgent  String?
   criadoEm   DateTime @default(now())
-
-  usuario    User     @relation("MovimentacoesDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 
   @@index([usuarioId, criadoEm])
   @@map("movimentacoes_console")
@@ -232,7 +176,6 @@ model Assinatura {
   criadoEm     DateTime         @default(now())
   atualizadoEm DateTime         @updatedAt
 
-  usuario    User        @relation("AssinaturasDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
   pagamentos Pagamento[] @relation("PagamentosDaAssinatura")
 
   @@index([usuarioId])
@@ -252,7 +195,6 @@ model Pagamento {
   criadoEm        DateTime        @default(now())
   atualizadoEm    DateTime        @updatedAt
 
-  usuario    User        @relation("PagamentosDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
   assinatura Assinatura? @relation("PagamentosDaAssinatura", fields: [assinaturaId], references: [id], onDelete: SetNull)
 
   @@index([usuarioId])
@@ -268,8 +210,9 @@ enum StatusSaque {
 }
 
 // Solicitação de saque de comissão do colaborador (revenda). O colaborador é
-// um User com tipo = "COLABORADOR"; aqui ficam apenas os pedidos de saque que
-// ele envia para receber as comissões acumuladas sobre os clientes indicados.
+// um usuário (tipo = "COLABORADOR") que vive no auth-service; aqui ficam apenas
+// os pedidos de saque que ele envia para receber as comissões acumuladas sobre
+// os clientes indicados.
 model SaqueColaborador {
   id                String      @id @default(uuid())
   colaboradorId     String
@@ -280,8 +223,6 @@ model SaqueColaborador {
   dataProcessamento DateTime?
   criadoEm          DateTime    @default(now())
   atualizadoEm      DateTime    @updatedAt
-
-  colaborador User @relation("SaquesDoColaborador", fields: [colaboradorId], references: [id], onDelete: Cascade)
 
   @@index([colaboradorId, criadoEm])
   @@map("SaqueColaborador")
@@ -310,8 +251,6 @@ model SolicitacaoRenovacao {
   processadoEm    DateTime?
   criadoEm        DateTime        @default(now())
   atualizadoEm    DateTime        @updatedAt
-
-  usuario User @relation("RenovacoesDoUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
 
   @@index([usuarioId, criadoEm])
   @@index([status, criadoEm])

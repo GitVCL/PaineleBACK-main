@@ -134,16 +134,25 @@ const renovacaoService = {
 
   // Lista as solicitações para o painel admin.
   async listar({ status } = {}) {
-    return prisma.solicitacaoRenovacao.findMany({
+    const solicitacoes = await prisma.solicitacaoRenovacao.findMany({
       where: status ? { status } : {},
       orderBy: { criadoEm: 'desc' },
-      take: 200,
-      include: {
-        usuario: {
-          select: { id: true, nome: true, email: true, telefone: true, assinatura: true }
-        }
-      }
+      take: 200
     });
+
+    // A relação `usuario` foi removida do banco de negócio (as contas vivem no
+    // auth-service): resolvemos cada conta manualmente.
+    return Promise.all(
+      solicitacoes.map(async (s) => {
+        const usuario = await prisma.user.findUnique({ where: { id: s.usuarioId } });
+        return {
+          ...s,
+          usuario: usuario
+            ? { id: usuario.id, nome: usuario.nome, email: usuario.email, telefone: usuario.telefone, assinatura: usuario.assinatura }
+            : null
+        };
+      })
+    );
   },
 
   async aprovar(id, adminId) {

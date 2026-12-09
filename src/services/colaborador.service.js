@@ -10,7 +10,6 @@
 
 import prisma from './prisma.service.js';
 import { getPlano, planoEfetivo } from '../config/planos.js';
-import { hashPassword } from '../lib/password.js';
 import { validatePasswordPolicy } from '../lib/password-policy.js';
 
 // Percentual de comissão de revenda sobre o plano do cliente.
@@ -34,18 +33,26 @@ export function calcularComissaoAssinatura(assinatura) {
 
 // Clientes indicados pelo colaborador, cada um com sua assinatura ATIVA mais
 // recente (take: 1). Compartilhado entre a carteira e o módulo de saque.
+//
+// A relação `assinaturas` foi removida do banco de negócio (as contas vivem no
+// auth-service); resolvemos as assinaturas deste banco manualmente.
 export async function listarClientesComAssinatura(colaboradorId) {
-  return prisma.user.findMany({
+  const clientes = await prisma.user.findMany({
     where: { colaboradorId },
-    orderBy: { criadoEm: 'desc' },
-    include: {
-      assinaturas: {
-        where: { status: 'ATIVA' },
+    orderBy: { criadoEm: 'desc' }
+  });
+
+  await Promise.all(
+    clientes.map(async (cliente) => {
+      cliente.assinaturas = await prisma.assinatura.findMany({
+        where: { usuarioId: cliente.id, status: 'ATIVA' },
         orderBy: { criadoEm: 'desc' },
         take: 1
-      }
-    }
-  });
+      });
+    })
+  );
+
+  return clientes;
 }
 
 const colaboradorService = {
@@ -134,11 +141,11 @@ const colaboradorService = {
     const agora = new Date();
     const fimTrial = new Date(agora.getTime() + DIAS_TRIAL * 24 * 60 * 60 * 1000);
 
-    return prisma.user.create({
+    const criado = await prisma.user.create({
       data: {
         nome,
         email,
-        senha: await hashPassword(senha),
+        senha, // texto plano: o hash é feito pelo auth-service
         telefone: telefone || null,
         empresa: empresa || null,
         tipo: 'USUARIO',
@@ -151,16 +158,17 @@ const colaboradorService = {
         assinaturaPaga: false,
         planoExpiraEm: fimTrial,
         proximoVencimento: fimTrial
-      },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        telefone: true,
-        empresa: true,
-        criadoEm: true
       }
     });
+
+    return {
+      id: criado.id,
+      nome: criado.nome,
+      email: criado.email,
+      telefone: criado.telefone,
+      empresa: criado.empresa,
+      criadoEm: criado.criadoEm
+    };
   }
 };
 

@@ -233,29 +233,8 @@ export const resumoDashboard = async (req, res) => {
       return produto.estoque > 0 && (produto.quantidade < produto.estoque * 0.4 || produto.quantidade <= 5);
     });
 
-    // Buscar dados do usuário para assinatura
-    let usuario = await prisma.user.findUnique({
-      where: { id: usuarioId },
-      select: {
-        assinatura: true,
-        planoExpiraEm: true,
-      },
-    });
-
-    // 🔹 Se não achou em "user", verificar "colaborador"
-    if (!usuario) {
-      const colaborador = await prisma.colaborador.findUnique({
-        where: { id: usuarioId },
-        select: { id: true }
-      });
-
-      if (colaborador) {
-        usuario = {
-          assinatura: 'gratuito',
-          planoExpiraEm: null
-        };
-      }
-    }
+    // Buscar dados do usuário para assinatura (a conta vive no auth-service).
+    const usuario = await prisma.user.findUnique({ where: { id: usuarioId } });
 
     console.log('✅ Dashboard - Retornando dados');
     res.json({

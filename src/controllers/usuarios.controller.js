@@ -1,7 +1,24 @@
-import { hashPassword } from '../lib/password.js';
 import prisma from '../services/prisma.service.js';
 import emailService from '../services/email.service.js';
 import { v4 as uuidv4 } from 'uuid';
+
+// Campos públicos de uma conta. As contas vêm do auth-service já completas
+// (o `select` do Prisma é ignorado por esse cliente), então filtramos aqui —
+// inclusive para nunca expor o hash da senha.
+function selecionarUsuario(conta) {
+  if (!conta) return null;
+  return {
+    id: conta.id,
+    nome: conta.nome,
+    email: conta.email,
+    telefone: conta.telefone,
+    tipo: conta.tipo,
+    criadoEm: conta.criadoEm,
+    assinatura: conta.assinatura,
+    assinaturaPaga: conta.assinaturaPaga,
+    planoExpiraEm: conta.planoExpiraEm
+  };
+}
 
 const usuariosController = {
   // Listar todos os usuários da conta principal
@@ -13,17 +30,6 @@ const usuariosController = {
         where: {
           id: contaPrincipalId // Buscar usuários com o mesmo ID da conta principal
         },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          telefone: true,
-          tipo: true,
-          criadoEm: true,
-          assinatura: true,
-          assinaturaPaga: true,
-          planoExpiraEm: true
-        },
         orderBy: {
           criadoEm: 'desc'
         }
@@ -32,7 +38,7 @@ const usuariosController = {
       res.json({
         status: 200,
         message: 'Usuários listados com sucesso',
-        usuarios
+        usuarios: usuarios.map(selecionarUsuario)
       });
     } catch (error) {
       console.error('Erro ao listar usuários:', error);
@@ -60,17 +66,6 @@ const usuariosController = {
         where: {
           colaboradorId: colaboradorId // Campo que armazena quem cadastrou o usuário
         },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          telefone: true,
-          tipo: true,
-          criadoEm: true,
-          assinatura: true,
-          assinaturaPaga: true,
-          planoExpiraEm: true
-        },
         orderBy: {
           criadoEm: 'desc'
         }
@@ -79,7 +74,7 @@ const usuariosController = {
       res.json({
         status: 200,
         message: 'Usuários do colaborador listados com sucesso',
-        usuarios
+        usuarios: usuarios.map(selecionarUsuario)
       });
     } catch (error) {
       console.error('Erro ao listar usuários do colaborador:', error);
@@ -137,15 +132,12 @@ const usuariosController = {
         });
       }
 
-      // Hash da senha
-      const senhaHash = await hashPassword(senha);
-
       // Criar usuário vinculado à conta principal (B2B gratuito: sem verificação de email)
-      const usuario = await prisma.user.create({
+      const criado = await prisma.user.create({
         data: {
           nome,
           email,
-          senha: senhaHash,
+          senha, // texto plano: o hash é feito pelo auth-service
           telefone: telefone || null,
           tipo: 'USUARIO', // Criar usuário normal
           principalId: contaPrincipal.id, // Vincular à conta principal
@@ -155,21 +147,13 @@ const usuariosController = {
           verificationToken: null,
           verificationCode: null,
           verificationTokenExpiry: null
-        },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          telefone: true,
-          tipo: true,
-          criadoEm: true
         }
       });
 
       res.status(201).json({
         status: 201,
         message: 'Usuário criado com sucesso.',
-        usuario
+        usuario: selecionarUsuario(criado)
       });
     } catch (error) {
       console.error('Erro ao criar usuário:', error);
@@ -231,21 +215,13 @@ const usuariosController = {
           ...(nome && { nome }),
           ...(email && { email }),
           ...(telefone !== undefined && { telefone })
-        },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          telefone: true,
-          tipo: true,
-          criadoEm: true
         }
       });
 
       res.json({
         status: 200,
         message: 'Usuário atualizado com sucesso',
-        usuario: usuarioAtualizado
+        usuario: selecionarUsuario(usuarioAtualizado)
       });
     } catch (error) {
       console.error('Erro ao atualizar usuário:', error);
@@ -324,13 +300,10 @@ const usuariosController = {
         });
       }
 
-      // Hash da nova senha
-      const senhaHash = await hashPassword(novaSenha);
-
-      // Atualizar senha
+      // Atualizar senha (texto plano: o hash é feito pelo auth-service)
       await prisma.user.update({
         where: { email: id },
-        data: { senha: senhaHash }
+        data: { senha: novaSenha }
       });
 
       res.json({

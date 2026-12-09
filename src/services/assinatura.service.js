@@ -249,13 +249,13 @@ export async function confirmarPagamento({
   const dataFim = new Date(dataInicio.getTime() + DIAS_VIGENCIA * 24 * 60 * 60 * 1000);
   const valor = (valorCentavos ?? plano.precoCentavos) / 100;
 
-  return prisma.$transaction(async (tx) => {
+  const assinatura = await prisma.$transaction(async (tx) => {
     await tx.assinatura.updateMany({
       where: { usuarioId, status: 'ATIVA' },
       data: { status: 'CANCELADA' }
     });
 
-    const assinatura = await tx.assinatura.create({
+    const nova = await tx.assinatura.create({
       data: {
         usuarioId,
         plano: plano.id,
@@ -271,7 +271,7 @@ export async function confirmarPagamento({
     await tx.pagamento.create({
       data: {
         usuarioId,
-        assinaturaId: assinatura.id,
+        assinaturaId: nova.id,
         status: 'APROVADO',
         valor,
         moeda: 'BRL',
@@ -281,19 +281,23 @@ export async function confirmarPagamento({
       }
     });
 
-    await tx.user.update({
-      where: { id: usuarioId },
-      data: {
-        assinatura: plano.id.toLowerCase(),
-        planoExpiraEm: dataFim,
-        statusPagamento: 'PAGO',
-        assinaturaPaga: true,
-        proximoVencimento: dataFim
-      }
-    });
-
-    return assinatura;
+    return nova;
   });
+
+  // A conta vive no auth-service e é atualizada fora da transação (o `tx` do
+  // Prisma não conhece o cliente de identidade injetado em `prisma.user`).
+  await prisma.user.update({
+    where: { id: usuarioId },
+    data: {
+      assinatura: plano.id.toLowerCase(),
+      planoExpiraEm: dataFim,
+      statusPagamento: 'PAGO',
+      assinaturaPaga: true,
+      proximoVencimento: dataFim
+    }
+  });
+
+  return assinatura;
 }
 
 export async function cancelarAssinatura(usuarioId) {
@@ -318,19 +322,18 @@ export async function cancelarAssinatura(usuarioId) {
     }
   }
 
-  await prisma.$transaction([
-    prisma.assinatura.update({ where: { id: assinatura.id }, data: { status: 'CANCELADA' } }),
-    prisma.user.update({
-      where: { id: usuarioId },
-      data: {
-        assinatura: 'inativa',
-        statusPagamento: 'INATIVO',
-        assinaturaPaga: false,
-        planoExpiraEm: null,
-        proximoVencimento: null
-      }
-    })
-  ]);
+  await prisma.assinatura.update({ where: { id: assinatura.id }, data: { status: 'CANCELADA' } });
+  // A conta vive no auth-service: atualizada fora da transação local.
+  await prisma.user.update({
+    where: { id: usuarioId },
+    data: {
+      assinatura: 'inativa',
+      statusPagamento: 'INATIVO',
+      assinaturaPaga: false,
+      planoExpiraEm: null,
+      proximoVencimento: null
+    }
+  });
 
   return { id: assinatura.id, status: 'CANCELADA' };
 }
@@ -345,19 +348,18 @@ export async function verificarAssinaturasExpiradas() {
   });
 
   for (const assinatura of expiradas) {
-    await prisma.$transaction([
-      prisma.assinatura.update({ where: { id: assinatura.id }, data: { status: 'EXPIRADA' } }),
-      prisma.user.update({
-        where: { id: assinatura.usuarioId },
-        data: {
-          assinatura: 'inativa',
-          statusPagamento: 'INATIVO',
-          assinaturaPaga: false,
-          planoExpiraEm: null,
-          proximoVencimento: null
-        }
-      })
-    ]);
+    await prisma.assinatura.update({ where: { id: assinatura.id }, data: { status: 'EXPIRADA' } });
+    // A conta vive no auth-service: atualizada fora da transação local.
+    await prisma.user.update({
+      where: { id: assinatura.usuarioId },
+      data: {
+        assinatura: 'inativa',
+        statusPagamento: 'INATIVO',
+        assinaturaPaga: false,
+        planoExpiraEm: null,
+        proximoVencimento: null
+      }
+    });
   }
 
   return { expiradas: expiradas.length };

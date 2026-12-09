@@ -8,7 +8,6 @@
 // O admin é um usuário da tabela User (não existe tabela admin separada).
 
 import prisma from '../services/prisma.service.js';
-import { hashPassword } from '../lib/password.js';
 import { validatePasswordPolicy } from '../lib/password-policy.js';
 import renovacaoService from '../services/renovacao.service.js';
 
@@ -18,15 +17,21 @@ function responderErro(res, error, contexto) {
   res.status(status).json({ status, message: error?.message || 'Erro interno do servidor.' });
 }
 
-const selecaoColaborador = {
-  id: true,
-  nome: true,
-  email: true,
-  telefone: true,
-  empresa: true,
-  tipo: true,
-  criadoEm: true
-};
+// Campos públicos de uma conta de colaborador. Necessário porque as contas
+// vêm do auth-service já completas (não dá para usar `select` do Prisma) —
+// aqui filtramos o que vai para o cliente, sem nunca expor o hash da senha.
+function selecionarColaborador(conta) {
+  if (!conta) return null;
+  return {
+    id: conta.id,
+    nome: conta.nome,
+    email: conta.email,
+    telefone: conta.telefone,
+    empresa: conta.empresa,
+    tipo: conta.tipo,
+    criadoEm: conta.criadoEm
+  };
+}
 
 // POST /api/admin/colaboradores
 export const criarColaborador = async (req, res) => {
@@ -43,11 +48,11 @@ export const criarColaborador = async (req, res) => {
     const existe = await prisma.user.findUnique({ where: { email } });
     if (existe) return res.status(400).json({ status: 400, message: 'E-mail já está em uso.' });
 
-    const colaborador = await prisma.user.create({
+    const criado = await prisma.user.create({
       data: {
         nome,
         email,
-        senha: await hashPassword(senha),
+        senha, // texto plano: o hash é feito pelo auth-service
         telefone: telefone || null,
         empresa: empresa || null,
         tipo: 'COLABORADOR',
@@ -55,9 +60,10 @@ export const criarColaborador = async (req, res) => {
         // Sem troca obrigatória de senha no primeiro acesso: o colaborador
         // entra direto no painel e troca a senha quando quiser.
         mustChangePassword: false
-      },
-      select: selecaoColaborador
+      }
     });
+
+    const colaborador = selecionarColaborador(criado);
 
     res.status(201).json({ status: 201, message: 'Colaborador criado com sucesso.', colaborador });
   } catch (error) {
@@ -68,16 +74,24 @@ export const criarColaborador = async (req, res) => {
 // GET /api/admin/colaboradores
 export const listarColaboradores = async (_req, res) => {
   try {
-    const colaboradores = await prisma.user.findMany({
-      where: { tipo: 'COLABORADOR' },
-      select: {
-        ...selecaoColaborador,
-        _count: { select: { clientesIndicados: true } }
-      },
-      orderBy: { criadoEm: 'desc' }
-    });
+    const [colaboradores, usuarios] = await Promise.all([
+      prisma.user.findMany({ where: { tipo: 'COLABORADOR' }, orderBy: { criadoEm: 'desc' } }),
+      prisma.user.findMany({ where: { tipo: 'USUARIO' } })
+    ]);
 
-    res.json({ status: 200, colaboradores });
+    // `clientesIndicados` era uma contagem de relação; com a relação removida do
+    // banco de negócio, contamos os usuários por `colaboradorId` aqui mesmo.
+    const porColaborador = usuarios.reduce((acc, u) => {
+      if (u.colaboradorId) acc[u.colaboradorId] = (acc[u.colaboradorId] || 0) + 1;
+      return acc;
+    }, {});
+
+    const resposta = colaboradores.map((c) => ({
+      ...selecionarColaborador(c),
+      _count: { clientesIndicados: porColaborador[c.id] || 0 }
+    }));
+
+    res.json({ status: 200, colaboradores: resposta });
   } catch (error) {
     responderErro(res, error, 'Erro ao listar colaboradores');
   }
@@ -88,22 +102,32 @@ export const listarUsuarios = async (_req, res) => {
   try {
     const usuarios = await prisma.user.findMany({
       where: { tipo: 'USUARIO' },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        telefone: true,
-        empresa: true,
-        tipo: true,
-        assinatura: true,
-        planoExpiraEm: true,
-        criadoEm: true,
-        colaborador: { select: { id: true, nome: true } }
-      },
       orderBy: { criadoEm: 'desc' }
     });
 
-    res.json({ status: 200, usuarios });
+    // A relação `colaborador` foi removida do banco de negócio: resolvemos a
+    // conta do colaborador (id + nome) via auth-service quando houver vínculo.
+    const resposta = await Promise.all(
+      usuarios.map(async (u) => {
+        const colaborador = u.colaboradorId
+          ? await prisma.user.findUnique({ where: { id: u.colaboradorId } })
+          : null;
+        return {
+          id: u.id,
+          nome: u.nome,
+          email: u.email,
+          telefone: u.telefone,
+          empresa: u.empresa,
+          tipo: u.tipo,
+          assinatura: u.assinatura,
+          planoExpiraEm: u.planoExpiraEm,
+          criadoEm: u.criadoEm,
+          colaborador: colaborador ? { id: colaborador.id, nome: colaborador.nome } : null
+        };
+      })
+    );
+
+    res.json({ status: 200, usuarios: resposta });
   } catch (error) {
     responderErro(res, error, 'Erro ao listar usuários');
   }
@@ -167,13 +191,26 @@ export const listarSaques = async (req, res) => {
     const saques = await prisma.saqueColaborador.findMany({
       where: status ? { status } : {},
       orderBy: { criadoEm: 'desc' },
-      take: 200,
-      include: {
-        colaborador: { select: { id: true, nome: true, email: true, telefone: true } }
-      }
+      take: 200
     });
 
-    res.json({ status: 200, saques });
+    // A relação `colaborador` foi removida do banco de negócio: resolvemos a
+    // conta do colaborador via auth-service.
+    const resposta = await Promise.all(
+      saques.map(async (saque) => {
+        const colaborador = saque.colaboradorId
+          ? await prisma.user.findUnique({ where: { id: saque.colaboradorId } })
+          : null;
+        return {
+          ...saque,
+          colaborador: colaborador
+            ? { id: colaborador.id, nome: colaborador.nome, email: colaborador.email, telefone: colaborador.telefone }
+            : null
+        };
+      })
+    );
+
+    res.json({ status: 200, saques: resposta });
   } catch (error) {
     responderErro(res, error, 'Erro ao listar solicitações de saque');
   }

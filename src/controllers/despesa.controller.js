@@ -199,15 +199,6 @@ export const relatorio = async (req, res) => {
 
     const despesas = await prisma.despesa.findMany({
       where: whereClause,
-      include: {
-        usuario: {
-          select: {
-            id: true,
-            nome: true,
-            email: true
-          }
-        }
-      },
       orderBy: { data: 'desc' },
     });
 

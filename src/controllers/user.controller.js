@@ -4,33 +4,33 @@ import prisma from '../services/prisma.service.js';
 export const obterPerfil = async (req, res) => {
   try {
     const usuarioId = req.usuarioId;
-    
-    const usuario = await prisma.user.findUnique({
-      where: { id: usuarioId },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        telefone: true,
-        criadoEm: true,
-        assinatura: true,
-        planoExpiraEm: true,
-        _count: {
-          select: {
-            produtos: true,
-            vendas: true,
-            assinaturas: true,
-            pagamentos: true
-          }
-        }
-      }
-    });
+
+    // A conta vive no auth-service (cliente drop-in ignora o `select`).
+    const usuario = await prisma.user.findUnique({ where: { id: usuarioId } });
 
     if (!usuario) {
       return res.status(404).json({ error: 'Usuário não encontrado' });
     }
 
-    res.json(usuario);
+    // Os vínculos (produtos/vendas/assinaturas/pagamentos) vivem neste banco e
+    // eram expostos via `_count` — contamos aqui manualmente.
+    const [produtos, vendas, assinaturas, pagamentos] = await Promise.all([
+      prisma.produto.count({ where: { usuarioId } }),
+      prisma.venda.count({ where: { usuarioId } }),
+      prisma.assinatura.count({ where: { usuarioId } }),
+      prisma.pagamento.count({ where: { usuarioId } })
+    ]);
+
+    res.json({
+      id: usuario.id,
+      nome: usuario.nome,
+      email: usuario.email,
+      telefone: usuario.telefone,
+      criadoEm: usuario.criadoEm,
+      assinatura: usuario.assinatura,
+      planoExpiraEm: usuario.planoExpiraEm,
+      _count: { produtos, vendas, assinaturas, pagamentos }
+    });
   } catch (error) {
     console.error('Erro ao obter perfil do usuário:', error);
     res.status(500).json({ error: 'Erro interno do servidor' });
@@ -51,19 +51,20 @@ export const obterUsuariosPorColaborador = async (req, res) => {
     
     const usuarios = await prisma.user.findMany({
       where: { colaboradorId },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        telefone: true,
-        assinatura: true,
-        planoExpiraEm: true,
-        criadoEm: true
-      },
       orderBy: { criadoEm: 'desc' }
     });
 
-    res.json(usuarios);
+    res.json(
+      usuarios.map((u) => ({
+        id: u.id,
+        nome: u.nome,
+        email: u.email,
+        telefone: u.telefone,
+        assinatura: u.assinatura,
+        planoExpiraEm: u.planoExpiraEm,
+        criadoEm: u.criadoEm
+      }))
+    );
    } catch (error) {
      console.error('Erro ao obter usuários do colaborador:', error);
      res.status(500).json({ error: 'Erro interno do servidor' });
@@ -96,19 +97,18 @@ export const atualizarPerfil = async (req, res) => {
         ...(nome && { nome }),
         ...(email && { email }),
         ...(telefone && { telefone })
-      },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        telefone: true,
-        criadoEm: true,
-        assinatura: true,
-        planoExpiraEm: true
       }
     });
 
-    res.json(usuarioAtualizado);
+    res.json({
+      id: usuarioAtualizado.id,
+      nome: usuarioAtualizado.nome,
+      email: usuarioAtualizado.email,
+      telefone: usuarioAtualizado.telefone,
+      criadoEm: usuarioAtualizado.criadoEm,
+      assinatura: usuarioAtualizado.assinatura,
+      planoExpiraEm: usuarioAtualizado.planoExpiraEm
+    });
   } catch (error) {
     console.error('Erro ao atualizar perfil do usuário:', error);
     res.status(500).json({ error: 'Erro interno do servidor' });
@@ -128,32 +128,42 @@ export const excluirConta = async (req, res) => {
       });
     }
 
-    // Verificar se o usuário existe
-    const usuario = await prisma.user.findUnique({
-      where: { id: usuarioId },
-      include: {
-        _count: {
-          produtos: true,
-          vendas: true,
-          assinaturas: true,
-          pagamentos: true
-        }
-      }
-    });
+    // Verificar se o usuário existe (a conta vive no auth-service).
+    const usuario = await prisma.user.findUnique({ where: { id: usuarioId } });
 
     if (!usuario) {
       return res.status(404).json({ error: 'Usuário não encontrado' });
     }
 
-    console.log(`🗑️ Iniciando exclusão do usuário ${usuario.email}`);
-    console.log(`📊 Dados a serem excluídos:`, {
-      produtos: usuario._count.produtos,
-      vendas: usuario._count.vendas,
-      assinaturas: usuario._count.assinaturas,
-      pagamentos: usuario._count.pagamentos
-    });
+    // Contadores dos dados vinculados (relações removidas do banco de negócio).
+    const contadores = {
+      produtos: await prisma.produto.count({ where: { usuarioId } }),
+      vendas: await prisma.venda.count({ where: { usuarioId } }),
+      assinaturas: await prisma.assinatura.count({ where: { usuarioId } }),
+      pagamentos: await prisma.pagamento.count({ where: { usuarioId } })
+    };
 
-    // Excluir o usuário (o Prisma irá excluir automaticamente todos os dados relacionados devido ao onDelete: Cascade)
+    console.log(`🗑️ Iniciando exclusão do usuário ${usuario.email}`);
+    console.log(`📊 Dados a serem excluídos:`, contadores);
+
+    // Cascata manual: como a conta agora vive no auth-service, o
+    // `onDelete: Cascade` antigo não atravessa os bancos — removemos aqui os
+    // dados de negócio vinculados ao usuário antes de excluir a conta.
+    await prisma.$transaction([
+      prisma.itemVenda.deleteMany({ where: { venda: { usuarioId } } }),
+      prisma.venda.deleteMany({ where: { usuarioId } }),
+      prisma.codigoBarras.deleteMany({ where: { usuarioId } }),
+      prisma.produto.deleteMany({ where: { usuarioId } }),
+      prisma.despesa.deleteMany({ where: { usuarioId } }),
+      prisma.pagamento.deleteMany({ where: { usuarioId } }),
+      prisma.assinatura.deleteMany({ where: { usuarioId } }),
+      prisma.solicitacaoRenovacao.deleteMany({ where: { usuarioId } }),
+      prisma.movimentacaoConsole.deleteMany({ where: { usuarioId } }),
+      prisma.notificacaoFuncionario.deleteMany({ where: { funcionario: { usuarioId } } }),
+      prisma.funcionario.deleteMany({ where: { usuarioId } })
+    ]);
+
+    // Excluir a conta (no auth-service).
     await prisma.user.delete({
       where: { id: usuarioId }
     });
@@ -165,12 +175,7 @@ export const excluirConta = async (req, res) => {
 
     res.json({ 
       message: 'Conta excluída com sucesso. Todos os dados relacionados foram removidos.',
-      dadosExcluidos: {
-        produtos: usuario._count.produtos,
-        vendas: usuario._count.vendas,
-        assinaturas: usuario._count.assinaturas,
-        pagamentos: usuario._count.pagamentos
-      }
+      dadosExcluidos: contadores
     });
 
   } catch (error) {
@@ -184,66 +189,55 @@ export const estatisticasConta = async (req, res) => {
   try {
     const usuarioId = req.usuarioId;
 
-    const estatisticas = await prisma.user.findUnique({
-      where: { id: usuarioId },
-      select: {
-        id: true,
-        nome: true,
-        email: true,
-        criadoEm: true,
-        assinatura: true,
-        planoExpiraEm: true,
-        _count: {
-          produtos: true,
-          vendas: true,
-          assinaturas: true,
-          pagamentos: true
-        },
-        produtos: {
-          select: {
-            vendidos: true,
-            valor: true,
-            quantidade: true
-          }
-        },
-        vendas: {
-          select: {
-            finalizada: true,
-            createdAt: true,
-            itensVenda: {
-              select: {
-                preco: true,
-                quantidade: true
-              }
-            }
-          }
-        }
-      }
-    });
+    // A conta vive no auth-service; produtos/vendas/assinaturas/pagamentos
+    // ficam neste banco e são buscados separadamente (relações removidas).
+    const conta = await prisma.user.findUnique({ where: { id: usuarioId } });
 
-    if (!estatisticas) {
+    if (!conta) {
       return res.status(404).json({ error: 'Usuário não encontrado' });
     }
 
+    const [produtos, vendas, assinaturas, pagamentos] = await Promise.all([
+      prisma.produto.findMany({
+        where: { usuarioId },
+        select: { vendidos: true, valor: true, quantidade: true }
+      }),
+      prisma.venda.findMany({
+        where: { usuarioId },
+        select: {
+          finalizada: true,
+          createdAt: true,
+          itensVenda: { select: { preco: true, quantidade: true } }
+        }
+      }),
+      prisma.assinatura.count({ where: { usuarioId } }),
+      prisma.pagamento.count({ where: { usuarioId } })
+    ]);
+
     // Calcular estatísticas adicionais
-    const totalProdutosVendidos = estatisticas.produtos.reduce((total, produto) => total + produto.vendidos, 0);
-    const valorTotalEstoque = estatisticas.produtos.reduce((total, produto) => total + (produto.valor * produto.quantidade), 0);
-    
-    const vendasFinalizadas = estatisticas.vendas.filter(venda => venda.finalizada);
+    const totalProdutosVendidos = produtos.reduce((total, produto) => total + produto.vendidos, 0);
+    const valorTotalEstoque = produtos.reduce((total, produto) => total + (produto.valor * produto.quantidade), 0);
+
+    const vendasFinalizadas = vendas.filter(venda => venda.finalizada);
     const faturamentoTotal = vendasFinalizadas.reduce((total, venda) => {
       return total + venda.itensVenda.reduce((subtotal, item) => subtotal + (item.preco * item.quantidade), 0);
     }, 0);
 
     const resultado = {
       usuario: {
-        id: estatisticas.id,
-        nome: estatisticas.nome,
-        email: estatisticas.email,
-        criadoEm: estatisticas.criadoEm,
-        assinatura: estatisticas.assinatura,
-        planoExpiraEm: estatisticas.planoExpiraEm
+        id: conta.id,
+        nome: conta.nome,
+        email: conta.email,
+        criadoEm: conta.criadoEm,
+        assinatura: conta.assinatura,
+        planoExpiraEm: conta.planoExpiraEm
       },
-      contadores: estatisticas._count,
+      contadores: {
+        produtos: produtos.length,
+        vendas: vendas.length,
+        assinaturas,
+        pagamentos
+      },
       resumo: {
         totalProdutosVendidos,
         valorTotalEstoque,

@@ -1,5 +1,6 @@
 import prisma from './prisma.service.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
+import { identidade } from './identidade.service.js';
 import { validatePasswordPolicy } from '../lib/password-policy.js';
 import { signSessionToken } from '../lib/session.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -14,12 +15,10 @@ const authService = {
       const erroSenha = validatePasswordPolicy(senha);
       if (erroSenha) return { status: 400, message: erroSenha };
 
-      const senhaHash = await hashPassword(senha);
-      
       const userData = {
         nome,
         email,
-        senha: senhaHash,
+        senha, // texto plano: o hash é feito pelo auth-service
         tipo,
         emailVerificado: true, // Auto-verificado (Painelé B2B Gratuito)
         verificationToken: null,
@@ -95,16 +94,13 @@ const authService = {
               senha: true,
               ativo: true,
               permissoes: true,
-              usuario: {
-                select: {
-                  id: true,
-                  tipo: true,
-                  assinatura: true,
-                  planoExpiraEm: true
-                }
-              }
+              usuarioId: true
             }
           });
+          // Conta principal resolvida via auth-service (relação removida).
+          if (funcionario) {
+            funcionario.usuario = await prisma.user.findUnique({ where: { id: funcionario.usuarioId } });
+          }
           console.log('👷 Funcionário encontrado:', !!funcionario);
         } catch (err) {
           console.warn('⚠️ Consulta a tabela Funcionario falhou:', err.code || err.message);
@@ -170,7 +166,13 @@ const authService = {
       // levado a definir a senha (a rota /change-password não exige a atual).
       const primeiroAcesso =
         !!userPrincipal && userPrincipal.mustChangePassword === true && !userPrincipal.senha;
-      const senhaOk = primeiroAcesso ? true : await verifyPassword(senha, user.senha);
+      // Funcionários têm senha própria neste banco (bcrypt + pepper); as contas
+      // de usuário/colaborador/admin validam a senha no auth-service.
+      const senhaOk = primeiroAcesso
+        ? true
+        : tipoUsuario === 'FUNCIONARIO'
+          ? await verifyPassword(senha, user.senha)
+          : await identidade.checkPassword(email, senha);
       if (!senhaOk) return { response: { status: 401, message: 'Senha incorreta' } };
 
       // Verificar se funcionário, colaborador ou administrador está ativo
@@ -378,11 +380,10 @@ const authService = {
       const erroSenha = validatePasswordPolicy(novaSenha);
       if (erroSenha) return { status: 400, message: erroSenha };
 
-      const senhaHash = await hashPassword(novaSenha);
       await prisma.user.update({
         where: { email },
         data: {
-          senha: senhaHash,
+          senha: novaSenha, // texto plano: o hash é feito pelo auth-service
           mustChangePassword: false,
           resetToken: null,
           resetTokenExpiry: null
@@ -418,7 +419,13 @@ const authService = {
       // Primeiro acesso: a conta ainda não tem senha, então não existe "senha
       // atual" para validar — o usuário apenas define a nova senha.
       const primeiroAcesso = registro.mustChangePassword === true && !registro.senha;
-      const senhaOk = primeiroAcesso ? true : await verifyPassword(senhaAtual || '', registro.senha);
+      // Funcionários validam a senha localmente (bcrypt + pepper); as contas
+      // (user/colaborador/admin) validam no auth-service.
+      const senhaOk = primeiroAcesso
+        ? true
+        : funcionarioId
+          ? await verifyPassword(senhaAtual || '', registro.senha)
+          : await identidade.checkPassword(registro.email, senhaAtual || '');
       if (!senhaOk) return { status: 400, message: 'Senha atual incorreta' };
 
       const erroSenha = validatePasswordPolicy(novaSenha);
@@ -428,17 +435,17 @@ const authService = {
         return { status: 400, message: 'A nova senha deve ser diferente da senha atual' };
       }
 
-      const senhaHash = await hashPassword(novaSenha);
-
       if (funcionarioId) {
+        const senhaHash = await hashPassword(novaSenha);
         await prisma.funcionario.update({
           where: { id: funcionarioId },
           data: { senha: senhaHash }
         });
       } else {
+        // Texto plano: o hash é feito pelo auth-service.
         await prisma.user.update({
           where: { id: usuarioId },
-          data: { senha: senhaHash, mustChangePassword: false }
+          data: { senha: novaSenha, mustChangePassword: false }
         });
       }
 
