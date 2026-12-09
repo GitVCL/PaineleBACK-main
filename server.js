@@ -10,6 +10,13 @@ process.env.TZ = 'America/Recife';
 console.log('🌍 Timezone configurado para:', process.env.TZ);
 console.log('⏰ Horário atual do sistema:', new Date().toLocaleString('pt-BR', { timeZone: 'America/Recife' }));
 
+// Diagnóstico da ponte de identidade (auth-service): se o login retornar
+// "Erro de conexão com banco de dados", confira aqui a URL alvo e a chave.
+console.log('🔗 Identidade:', {
+  AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || '(não definido — cai em http://localhost:3002)',
+  INTERNAL_API_KEY: process.env.INTERNAL_API_KEY ? 'definida' : '(NÃO DEFINIDA)'
+});
+
 // Importar rotas
 import authRoutes from './src/routes/auth.routes.js';
 import produtoRoutes from './src/routes/produto.routes.js';

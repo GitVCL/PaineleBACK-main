@@ -27,6 +27,23 @@ const http = axios.create({
   headers: apiKey ? { 'X-Internal-Api-Key': apiKey } : {},
 });
 
+// Anexa contexto ao erro do axios (URL alvo, status HTTP e código) para que o
+// log do backend mostre a causa real quando o auth-service não responde.
+http.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    const url = err?.config?.url || '';
+    const detalhes = [
+      `url=${baseURL}${url}`,
+      err?.response?.status ? `status=${err.response.status}` : null,
+      err?.code ? `code=${err.code}` : null,
+      `msg=${err?.message || 'erro desconhecido'}`,
+    ].filter(Boolean);
+    err.message = `[identidade] ${detalhes.join(' | ')}`;
+    return Promise.reject(err);
+  },
+);
+
 // Campos que a API interna aceita no PATCH (ver account.mapper.ts do auth).
 const PATCHABLE = [
   'nome',
